@@ -6,13 +6,16 @@ export const handleCallAnswer = async (io, socket, data) => {
         const { conversationId, callerId, answer } = data;
 
         if (!conversationId || !callerId || !answer) {
-            emitCallAnswer(callerId, {
+            socket.emit("call:answer:error", {
                 message: "Missing conversationId or callerId or answer",
             });
             return;
         }
 
-        removePendingOffer(callerId);
+        const calleeId = socket.userId;
+        if (calleeId) {
+            removePendingOffer(calleeId);
+        }
 
         emitCallAnswer(callerId, {
             answer,

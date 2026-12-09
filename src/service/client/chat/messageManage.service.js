@@ -6,82 +6,126 @@ import { MESSAGE_REPOSITORY } from "../../../repository/message.repository.js";
 import { USER_REPOSITORY } from "../../../repository/user.repository.js";
 import {
   emitDeleteMessage,
+  emitDeletePinMessages,
   emitRevokeMessage,
 } from "../../../sockets/emitters/messages.emitter.js";
 import { CONTACTS_REPOSITORY } from "../../../repository/contacts.repository.js";
 import { BLOCK_REPOSITORY } from "../../../repository/block.repository.js";
 
-export const onDeleteMessage = async ({ conversationId, messageId, currentUserId }) => {
-  const session = client.startSession();
+export const onDeleteMessage = async ({
+  conversationId,
+  messageId,
+  currentUserId,
+}) => {
+  if (!conversationId) throw new Error("Not found conversation");
+  if (!messageId) throw new Error("Not found message");
 
-  try {
-    session.startTransaction();
-
-    const conversation = await CONVERSATION_REPOSITORY.findOne({ _id: new ObjectId(conversationId) }, session);
-    if (!conversation) throw new Error("Not found conversation");
-
-    const ortherUserId = await CONVERSATION_PARTICIPANT_REPOSITORY.findOtherUserIdByConversation(
+  const [conversation, otherUserId, message] = await Promise.all([
+    CONVERSATION_REPOSITORY.findOne({
+      _id: new ObjectId(conversationId),
+      status: "active",
+    }),
+    CONVERSATION_PARTICIPANT_REPOSITORY.findOtherUserIdByConversation(
       conversationId,
       currentUserId,
+    ),
+    MESSAGE_REPOSITORY.findOne({
+      _id: new ObjectId(messageId),
+      conversationId,
+    }),
+  ]);
+
+  if (!conversation) throw new Error("Not found conversation");
+  if (!message) throw new Error("Not found message");
+
+  if (!otherUserId) {
+    throw new Error(
+      "You are not allowed to perform this action. Please unblock the other person.",
     );
+  }
 
-    if (!ortherUserId) throw new Error("You are not allowed to perform this action. Please unblock the other person.");
+  const isAlreadyDeleted = (message.deletedBy || []).includes(currentUserId.toString());
 
-    const block = await BLOCK_REPOSITORY.findByBlock(currentUserId, ortherUserId);
-    if (block?.status === 'blocked') {
-      throw new Error("You are not allowed to perform this action. Please unblock the other person.");
-    }
-
-    const message = await MESSAGE_REPOSITORY.findOne({ _id: new ObjectId(messageId) }, session);
-    if (!message) throw new Error("Not found message");
-
+  if (!isAlreadyDeleted) {
     await MESSAGE_REPOSITORY.updateOne(
       { _id: new ObjectId(messageId) },
       {
-        $push: {
+        $addToSet: {
           deletedBy: currentUserId,
         },
       },
-      session,
     );
-
-    await session.commitTransaction();
-
-    const messageDeleted = {
-      id: message._id.toString(),
-      conversationId: message.conversationId,
-    };
-
-    emitDeleteMessage(currentUserId, messageDeleted);
-
-    return messageDeleted;
-  } catch (error) {
-    if (session.inTransaction()) {
-      await session.abortTransaction();
-    }
-    throw error;
-  } finally {
-    session.endSession();
   }
+
+  const messageDeleted = {
+    id: message._id.toString(),
+    conversationId: message.conversationId,
+  };
+
+  emitDeleteMessage(currentUserId, messageDeleted);
+
+  return messageDeleted;
 };
 
-export const onRevokeMessage = async ({ conversationId, messageId, currentUserId }) => {
-  const session = client.startSession();
+export const onRevokeMessage = async ({
+  conversationId,
+  messageId,
+  currentUserId,
+}) => {
+  if (!conversationId) throw new Error("Not found conversation");
+  if (!messageId) throw new Error("Not found message");
+
+  const [conversation, message, otherUserId] = await Promise.all([
+    CONVERSATION_REPOSITORY.findOne({
+      _id: new ObjectId(conversationId),
+      status: "active",
+    }),
+    MESSAGE_REPOSITORY.findOne({
+      _id: new ObjectId(messageId),
+      conversationId,
+    }),
+    CONVERSATION_PARTICIPANT_REPOSITORY.findOtherUserIdByConversation(
+      conversationId,
+      currentUserId,
+    ),
+  ]);
+
+  if (!conversation) throw new Error("Not found conversation");
+  if (!message) throw new Error("Not found message");
+
+  if (message.senderId.toString() !== currentUserId.toString()) {
+    throw new Error("You are not the sender of this message");
+  }
+
+  if (message.isRevoked) {
+    throw new Error("Message has already been revoked");
+  }
+
+  if (!otherUserId) {
+    throw new Error(
+      "You are not allowed to perform this action. Please unblock the other person.",
+    );
+  }
+
+  const block = await BLOCK_REPOSITORY.findByBlock(
+    currentUserId,
+    otherUserId.toString(),
+  );
+  if (block?.status === "blocked") {
+    throw new Error(
+      "You are not allowed to perform this action. Please unblock the other person.",
+    );
+  }
+
+  const session = await client.startSession();
   try {
     session.startTransaction();
 
-    const conversation = await CONVERSATION_REPOSITORY.findOne({ _id: new ObjectId(conversationId) }, session);
-    if (!conversation) throw new Error("Not found conversation");
-
-    const message = await MESSAGE_REPOSITORY.findOne({ _id: new ObjectId(messageId) }, session);
-    if (!message) throw new Error("Not found message");
-
-    if (message.senderId !== currentUserId) throw new Error("You are not the sender of this message");
-
-    if (message.isRevoked) throw new Error("Message has already been revoked");
-
-    await MESSAGE_REPOSITORY.updateOne(
-      { _id: new ObjectId(messageId) },
+    const updateResult = await MESSAGE_REPOSITORY.updateOne(
+      {
+        _id: new ObjectId(messageId),
+        isRevoked: false,
+      },
       {
         $set: {
           isRevoked: true,
@@ -91,37 +135,63 @@ export const onRevokeMessage = async ({ conversationId, messageId, currentUserId
       session,
     );
 
-    const ortherUserId = await CONVERSATION_PARTICIPANT_REPOSITORY.findOtherUserIdByConversation(
-      conversationId,
-      currentUserId,
+    await CONVERSATION_REPOSITORY.updateOne(
+      {
+        _id: new ObjectId(conversationId),
+        "pinnedMessages.messageId": messageId,
+      },
+      {
+        $pull: {
+          pinnedMessages: {
+            messageId: messageId,
+          },
+        },
+        $set: {
+          updatedAt: new Date(),
+        },
+      },
+      session,
     );
 
-    if (!ortherUserId) throw new Error("You are not allowed to perform this action. Please unblock the other person.");
-
-    const block = await BLOCK_REPOSITORY.findByBlock(currentUserId, ortherUserId);
-    if (block?.status === 'blocked') {
-      throw new Error("You are not allowed to perform this action. Please unblock the other person.");
+    if (updateResult?.matchedCount === 0) {
+      throw new Error("Message has already been revoked");
     }
+
+    await session.commitTransaction();
 
     const messageRevoked = {
       id: message._id.toString(),
       conversationId: message.conversationId,
     };
 
-    await session.commitTransaction();
-
     emitRevokeMessage(currentUserId, messageRevoked);
-    emitRevokeMessage(ortherUserId, messageRevoked);
+    emitRevokeMessage(otherUserId, messageRevoked);
+
+    const normalizedAttachmentId = message.attachments.length > 0 ? message.attachments[0].id : null
+
+    const dataDeleted = {
+      conversationId,
+      messageId,
+      attachmentId: normalizedAttachmentId,
+    };
+
+    const emitTasks = [emitDeletePinMessages(currentUserId, dataDeleted)];
+    if (otherUserId) {
+      emitTasks.push(emitDeletePinMessages(otherUserId, dataDeleted));
+    }
 
     return messageRevoked;
+
   } catch (error) {
-    if (session.inTransaction()) {
+    if (session) {
       await session.abortTransaction();
     }
     throw error;
   } finally {
-    session.endSession();
+    await session.endSession();
   }
+
+
 };
 
 export const onSearchMessage = async ({ conversationId, keyword, currentUserId }) => {

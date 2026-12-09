@@ -264,8 +264,27 @@ const findDataUser = async ({
   const parsedLimit = Number(limit);
   const skip = (pageNum - 1) * parsedLimit;
 
-  const { search, ...otherFilters } = query;
+  const { search, startDate, endDate, ...otherFilters } = query;
   const finalQuery = { ...otherFilters };
+
+  if (startDate || endDate) {
+    finalQuery.createdAt = {};
+    if (startDate) {
+      const start = new Date(`${startDate}T00:00:00.000+07:00`);
+      if (!Number.isNaN(start.getTime())) {
+        finalQuery.createdAt.$gte = start;
+      }
+    }
+    if (endDate) {
+      const end = new Date(`${endDate}T23:59:59.999+07:00`);
+      if (!Number.isNaN(end.getTime())) {
+        finalQuery.createdAt.$lte = end;
+      }
+    }
+    if (Object.keys(finalQuery.createdAt).length === 0) {
+      delete finalQuery.createdAt;
+    }
+  }
 
   if (search && String(search).trim() !== '') {
     const keyword = String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');

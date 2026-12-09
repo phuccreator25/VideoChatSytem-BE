@@ -371,6 +371,34 @@ const countKPIs = async () => {
   }
 };
 
+const countPendingByTargetType = async () => {
+  const rows = await GET_DB()
+    .collection(COLLECTION_REPORT_NAME)
+    .aggregate([
+      { $match: { status: reportStatuses.PENDING } },
+      {
+        $group: {
+          _id: "$targetType",
+          count: { $sum: 1 },
+        },
+      },
+    ])
+    .toArray();
+
+  let accountCount = 0;
+  let messageCount = 0;
+  for (const row of rows) {
+    if (row._id === "account") accountCount = row.count;
+    if (row._id === "message") messageCount = row.count;
+  }
+
+  return {
+    total: accountCount + messageCount,
+    accountCount,
+    messageCount,
+  };
+};
+
 export const TICKET_REPOSITORY = {
   COLLECTION_REPORT_NAME,
   createOne,
@@ -380,4 +408,5 @@ export const TICKET_REPOSITORY = {
   deleteOne,
   findManyByAdmin,
   countKPIs,
+  countPendingByTargetType,
 };

@@ -6,7 +6,7 @@ const onSendMessage = async (req, res, next) => {
     const files = req.files || req.body.files || req.body.attachments || [];
     const { conversationId } = req.params;
     const currentUserId = req.user.id;
-    
+
 
     const message = await CHAT_SERVICE.onSendMessage({
       message: messagePayload,
@@ -241,7 +241,7 @@ const onSearchMessageGlobal = async (req, res, next) => {
 const onGetAllAttachedFiles = async (req, res, next) => {
   try {
     const currentUserId = req.user.id;
-    const { page = 1, limit = 5 } = req.query;
+    const { page, limit } = req.query;
     const result = await CHAT_SERVICE.onGetAllAttachedFiles(currentUserId, page, limit);
     return res.status(200).json(result);
   } catch (error) {
@@ -249,7 +249,7 @@ const onGetAllAttachedFiles = async (req, res, next) => {
   }
 };
 
-const onTranslationMessage = async(req, res, next) => {
+const onTranslationMessage = async (req, res, next) => {
   try {
     const { messageId } = req.params;
     const currentUserId = req.user.id;

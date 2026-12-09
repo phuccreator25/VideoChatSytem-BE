@@ -13,7 +13,6 @@ import {
 } from "../../sockets/emitters/messages.emitter.js";
 import { BLOCK_REPOSITORY } from "../../repository/block.repository.js";
 import { CONVERSATION_MODEL } from "../../models/conversation.model.js";
-import { log } from "node:console";
 
 const onGetOrCreateConversation = async ({ currentUserId, userId }) => {
   if (!currentUserId || !userId)
@@ -176,158 +175,133 @@ const onGetConversation = async ({ currentUserId }) => {
   return conversations || [];
 };
 
-const onPinMessages = async ({
+export const onPinMessages = async ({
   conversationId,
   messageId,
-  attachmentId,
+  attachmentId = null,
   currentUserId,
 }) => {
   if (!messageId) throw new Error("Not found message");
   if (!conversationId) throw new Error("Not found conversation");
 
-  const session = client.startSession();
-
-  try {
-    session.startTransaction();
-
-    const message = await MESSAGE_REPOSITORY.findOne(
-      {
-        _id: new ObjectId(messageId),
-        deletedBy: {
-          $nin: [currentUserId],
-        },
-        isRevoked: false,
-      },
-      session,
-    );
-
-    if (!message) throw new Error("Not found message");
-
-    const conversation = await CONVERSATION_REPOSITORY.findOne(
-      {
-        _id: new ObjectId(conversationId),
-        status: "active",
-      },
-      session,
-    );
-
-    if (!conversation) throw new Error("Not found conversation");
-
-    const otherUser = await CONVERSATION_PARTICIPANT_REPOSITORY.findOne({
+  const [message, conversation, otherUser] = await Promise.all([
+    MESSAGE_REPOSITORY.findOne({
+      _id: new ObjectId(messageId),
+      deletedBy: { $nin: [currentUserId] },
+      isRevoked: false,
+    }),
+    CONVERSATION_REPOSITORY.findOne({
+      _id: new ObjectId(conversationId),
+      status: "active",
+    }),
+    CONVERSATION_PARTICIPANT_REPOSITORY.findOne({
       conversationId,
-      userId: {
-        $ne: currentUserId,
-      },
+      userId: { $ne: currentUserId },
       leftAt: null,
-    });
+    }),
+  ]);
 
-    const block = await BLOCK_REPOSITORY.findByBlock(currentUserId, otherUser.userId.toString());
-    if (block?.status === 'blocked') {
-      throw new Error("You are not allowed to perform this action. Please unblock the other person.");
-    }
+  if (!message) throw new Error("Not found message");
+  if (!conversation) throw new Error("Not found conversation");
 
-    const pinnedMessageCount = conversation.pinnedMessages?.length || 0;
-
-    if (pinnedMessageCount >= 3)
-      throw new Error("The number of pinned messages has reached its limit.");
-
-    const pinnedCondition = attachmentId
-      ? {
-        messageId: messageId,
-        attachmentId: attachmentId,
-      }
-      : {
-        messageId: messageId,
-        attachmentId: null,
-      };
-
-    const isPinnedMessage = await CONVERSATION_REPOSITORY.findOne(
-      {
-        _id: new ObjectId(conversationId),
-        status: "active",
-
-        pinnedMessages: {
-          $elemMatch: pinnedCondition,
-        },
-      },
-      session,
+  if (otherUser) {
+    const block = await BLOCK_REPOSITORY.findByBlock(
+      currentUserId,
+      otherUser.userId.toString(),
     );
-
-    if (isPinnedMessage) {
+    if (block?.status === "blocked") {
       throw new Error(
-        attachmentId
-          ? "This attachment has already been pinned."
-          : "This message has already been pinned.",
+        "You are not allowed to perform this action. Please unblock the other person.",
       );
     }
-
-    await CONVERSATION_REPOSITORY.updateOne(
-      {
-        _id: new ObjectId(conversationId),
-      },
-      {
-        $addToSet: {
-          pinnedMessages: {
-            messageId,
-            attachmentId,
-            pinnedBy: currentUserId,
-            pinnedAt: new Date(),
-          },
-        },
-        $set: {
-          updatedAt: new Date(),
-        },
-      },
-      session,
-    );
-
-    const dataCreated = {
-      id: message._id,
-      conversationId: message.conversationId,
-      senderId: message.senderId,
-      type: message.type,
-      content: message.content ?? null,
-      gifUrl: message.gifUrl ?? null,
-      attachmentId,
-      attachments:
-        attachmentId !== null
-          ? message.attachments.filter(
-            (item) => item.attachmentId === attachmentId,
-          )
-          : (message.attachments ?? []),
-      createdAt: message.createdAt,
-    };
-
-    await session.commitTransaction();
-
-    emitPinMessages(currentUserId, dataCreated);
-    emitPinMessages(
-      otherUser.userId,
-      dataCreated,
-    );
-
-    return dataCreated;
-  } catch (error) {
-    if (session.inTransaction()) {
-      await session.abortTransaction();
-    }
-    throw error;
-  } finally {
-    session.endSession();
   }
+
+  const pinnedMessages = conversation.pinnedMessages || [];
+  if (pinnedMessages.length >= 3) {
+    throw new Error("The number of pinned messages has reached its limit.");
+  }
+
+  const isAlreadyPinned = pinnedMessages.some(
+    (item) =>
+      item.messageId.toString() === messageId.toString() &&
+      (item.attachmentId ?? null) === (attachmentId ?? null),
+  );
+
+  if (isAlreadyPinned) {
+    throw new Error(
+      attachmentId
+        ? "This attachment has already been pinned."
+        : "This message has already been pinned.",
+    );
+  }
+
+  const pinnedCondition = {
+    messageId,
+    attachmentId: attachmentId ?? null,
+  };
+
+  const updatedConversation = await CONVERSATION_REPOSITORY.updateOne(
+    {
+      _id: new ObjectId(conversationId),
+      status: "active",
+      "pinnedMessages.2": { $exists: false }, // đảm bảo lúc add vào db thì chưa được 3phan tử
+      pinnedMessages: { $not: { $elemMatch: pinnedCondition } },
+    },
+    {
+      $push: {
+        pinnedMessages: {
+          messageId,
+          attachmentId: attachmentId ?? null,
+          pinnedBy: currentUserId,
+          pinnedAt: new Date(),
+        },
+      },
+      $set: {
+        updatedAt: new Date(),
+      },
+    },
+  );
+
+  if (!updatedConversation) {
+    throw new Error(
+      "Cannot pin message. Limit reached or message already pinned.",
+    );
+  }
+
+  const dataCreated = {
+    id: message._id,
+    conversationId: message.conversationId,
+    senderId: message.senderId,
+    type: message.type,
+    content: message.content ?? null,
+    gifUrl: message.gifUrl ?? null,
+    attachmentId,
+    attachments:
+      attachmentId !== null
+        ? message.attachments.filter(
+          (item) => item.attachmentId === attachmentId,
+        )
+        : (message.attachments ?? []),
+    createdAt: message.createdAt,
+  };
+
+  emitPinMessages(currentUserId, dataCreated);
+  if (otherUser) {
+    emitPinMessages(otherUser.userId, dataCreated);
+  }
+
+  return dataCreated;
 };
 
 const onGetPinMessages = async (conversationId, currentUserId = null) => {
   if (!conversationId) throw new Error("Unable to load pinned message");
 
-  const conversation = await CONVERSATION_REPOSITORY.findOne({
-    _id: new ObjectId(conversationId),
-  });
+  const [conversation, pinMessages] = Promise.all([
+    CONVERSATION_REPOSITORY.findOne({ _id: new ObjectId(conversationId) }),
+    CONVERSATION_REPOSITORY.findManyPinMessages(conversationId, currentUserId)
+  ])
 
   if (!conversation) throw new Error("Not found conversation");
-
-  const pinMessages =
-    await CONVERSATION_REPOSITORY.findManyPinMessages(conversationId, currentUserId);
 
   return {
     conversationId,
@@ -335,79 +309,73 @@ const onGetPinMessages = async (conversationId, currentUserId = null) => {
   };
 };
 
-const onDeletePinMessages = async ({
+export const onDeletePinMessages = async ({
   conversationId,
   messageId,
   attachmentId,
-  currentUserId
+  currentUserId,
 }) => {
-  if (!conversationId) throw new Error("Not found conversantion");
+  if (!conversationId) throw new Error("Not found conversation");
   if (!messageId) throw new Error("Not found message");
 
-  const session = client.startSession();
-  try {
-    session.startTransaction();
+  const normalizedAttachmentId =
+    attachmentId === "null" || attachmentId === undefined ? null : attachmentId;
 
-    const conversation = await CONVERSATION_REPOSITORY.findOne(
-      {
-        _id: new ObjectId(conversationId),
-        status: "active",
-      },
-      session,
-    );
-
-    if (!conversation) throw new Error("Not found conversation");
-
-    const message = await MESSAGE_REPOSITORY.findOne(
-      {
-        _id: new ObjectId(messageId),
-      },
-      session,
-    );
-
-    if (!message) throw new Error("Not found message");
-
-    await CONVERSATION_REPOSITORY.deletePinMessage(
+  const [conversation, otherUser] = await Promise.all([
+    CONVERSATION_REPOSITORY.findOne({
+      _id: new ObjectId(conversationId),
+      status: "active",
+    }),
+    CONVERSATION_PARTICIPANT_REPOSITORY.findOne({
       conversationId,
-      messageId,
-      attachmentId === "null" ? null : attachmentId,
-      session,
-    );
-
-    const otherUser = await CONVERSATION_PARTICIPANT_REPOSITORY.findOne({
-      conversationId,
-      userId: {
-        $ne: currentUserId,
-      },
+      userId: { $ne: currentUserId },
       leftAt: null,
-    });
+    }),
+  ]);
 
-    const block = await BLOCK_REPOSITORY.findByBlock(currentUserId, otherUser.userId.toString());
-    if (block?.status === 'blocked') {
-      throw new Error("You are not allowed to perform this action. Please unblock the other person.");
+  if (!conversation) throw new Error("Not found conversation");
+
+  if (otherUser) {
+    const block = await BLOCK_REPOSITORY.findByBlock(
+      currentUserId,
+      otherUser.userId.toString(),
+    );
+    if (block?.status === "blocked") {
+      throw new Error(
+        "You are not allowed to perform this action. Please unblock the other person.",
+      );
     }
-
-    await session.commitTransaction();
-
-    const dataDeleted = {
-      conversationId,
-      messageId,
-      attachmentId
-    }
-
-    await emitDeletePinMessages(currentUserId, dataDeleted);
-
-    await emitDeletePinMessages(otherUser.userId, dataDeleted);
-
-    return dataDeleted
-  } catch (error) {
-    if (session.inTransaction()) {
-      await session.abortTransaction();
-    }
-    throw error;
-  } finally {
-    await session.endSession();
   }
+
+  const isPinned = (conversation.pinnedMessages || []).some(
+    (item) =>
+      item.messageId.toString() === messageId.toString() &&
+      (item.attachmentId ?? null) === normalizedAttachmentId,
+  );
+
+  if (!isPinned) {
+    throw new Error("This message is not pinned.");
+  }
+
+  await CONVERSATION_REPOSITORY.deletePinMessage(
+    conversationId,
+    messageId,
+    normalizedAttachmentId,
+  );
+
+  const dataDeleted = {
+    conversationId,
+    messageId,
+    attachmentId: normalizedAttachmentId,
+  };
+
+  const emitTasks = [emitDeletePinMessages(currentUserId, dataDeleted)];
+  if (otherUser) {
+    emitTasks.push(emitDeletePinMessages(otherUser.userId, dataDeleted));
+  }
+  await Promise.all(emitTasks);
+
+  return dataDeleted;
 };
 
 const onGetMoreMessages = async ({ conversationId, beforeTimestamp, currentUserId }) => {
@@ -481,31 +449,59 @@ const onDeleteConversation = async ({ conversationId, currentUserId }) => {
   return conversation;
 };
 
-const onUpdateTargetLanguage = async ({ conversationId, targetLanguage, currentUserId }) => {
+export const onUpdateTargetLanguage = async ({
+  conversationId,
+  targetLanguage,
+  currentUserId,
+}) => {
   if (!conversationId) throw new Error("Not found conversation");
   if (!targetLanguage) throw new Error("Not found target language");
 
-  const conversation = await CONVERSATION_REPOSITORY.findOne({
-    _id: new ObjectId(conversationId),
-  });
+  const [conversation, participants] = await Promise.all([
+    CONVERSATION_REPOSITORY.findOne({
+      _id: new ObjectId(conversationId),
+      status: "active",
+    }),
+    CONVERSATION_PARTICIPANT_REPOSITORY.find({
+      conversationId,
+      leftAt: null,
+    }),
+  ]);
 
   if (!conversation) throw new Error("Not found conversation");
 
-  const otherUser = await CONVERSATION_PARTICIPANT_REPOSITORY.findOne({
-    conversationId,
-    userId: {
-      $ne: currentUserId,
-    },
-    leftAt: null,
-  });
+  const currentParticipant = participants.find(
+    (p) => p.userId.toString() === currentUserId.toString(),
+  );
+  if (!currentParticipant) {
+    throw new Error("You are not an active participant in this conversation");
+  }
 
-  const block = await BLOCK_REPOSITORY.findByBlock(currentUserId, otherUser.userId.toString());
-  if (block?.status === 'blocked') {
-    throw new Error("You are not allowed to perform this action. Please unblock the other person.");
+  const otherUser = participants.find(
+    (p) => p.userId.toString() !== currentUserId.toString(),
+  );
+
+  if (otherUser) {
+    const block = await BLOCK_REPOSITORY.findByBlock(
+      currentUserId,
+      otherUser.userId.toString(),
+    );
+    if (block?.status === "blocked") {
+      throw new Error(
+        "You are not allowed to perform this action. Please unblock the other person.",
+      );
+    }
+  }
+
+  if (currentParticipant.targetLanguage === targetLanguage) {
+    return targetLanguage;
   }
 
   await CONVERSATION_PARTICIPANT_REPOSITORY.updateOne(
-    { conversationId, userId: currentUserId },
+    {
+      _id: new ObjectId(currentParticipant._id),
+      leftAt: null,
+    },
     {
       $set: {
         targetLanguage,
@@ -515,7 +511,7 @@ const onUpdateTargetLanguage = async ({ conversationId, targetLanguage, currentU
   );
 
   return targetLanguage;
-}
+};
 
 export const CONVERSATION_SERVICE = {
   onGetOrCreateConversation,

@@ -16,29 +16,29 @@ export const onReactEmotion = async ({
   currentUserId,
   emotionPayload,
 }) => {
+
+  if (!conversationId || !messageId || !currentUserId || !emotionPayload)
+    return;
+
+  const [conversation, ortherUserId, message, isEmotion] = await Promise.all([
+    CONVERSATION_REPOSITORY.findOne({ _id: new ObjectId(conversationId), status: "active" }),
+    CONVERSATION_PARTICIPANT_REPOSITORY.findOtherUserIdByConversation(conversationId, currentUserId),
+    MESSAGE_REPOSITORY.findOne({ _id: new ObjectId(messageId), deletedBy: { $nin: [currentUserId] }, isRevoked: false }),
+    MESSAGE_REACTION_REPOSITORY.findOne({ messageId, userId: currentUserId })
+  ])
+
+  if (!conversation) throw new Error("Not found conversation");
+  if (!ortherUserId) throw new Error("You are not allowed to perform this action. Please unblock the other person.");
+  if (!message) throw new Error("Not found message");
+
+  const block = await BLOCK_REPOSITORY.findByBlock(currentUserId, ortherUserId);
+  if (block?.status === 'blocked') {
+    throw new Error("You are not allowed to perform this action. Please unblock the other person.");
+  }
+
   const session = client.startSession();
-
   try {
-    if (!conversationId || !messageId || !currentUserId || !emotionPayload)
-      return;
-
     session.startTransaction();
-
-    const [conversation, ortherUserId, message, isEmotion] = await Promise.all([
-      CONVERSATION_REPOSITORY.findOne({ _id: new ObjectId(conversationId), status: "active" }, session),
-      CONVERSATION_PARTICIPANT_REPOSITORY.findOtherUserIdByConversation(conversationId, currentUserId),
-      MESSAGE_REPOSITORY.findOne({ _id: new ObjectId(messageId), deletedBy: { $nin: [currentUserId] }, isRevoked: false }, session),
-      MESSAGE_REACTION_REPOSITORY.findOne({ messageId, userId: currentUserId }, session)
-    ])
-
-    if (!conversation) throw new Error("Not found conversation");
-    if (!ortherUserId) throw new Error("You are not allowed to perform this action. Please unblock the other person.");
-    if (!message) throw new Error("Not found message");
-
-    const block = await BLOCK_REPOSITORY.findByBlock(currentUserId, ortherUserId);
-    if (block?.status === 'blocked') {
-      throw new Error("You are not allowed to perform this action. Please unblock the other person.");
-    }
 
     if (isEmotion) {
       await MESSAGE_REACTION_REPOSITORY.updateOne(
@@ -83,7 +83,7 @@ export const onReactEmotion = async ({
     }
     throw error;
   } finally {
-    session.endSession();
+    await session.endSession();
   }
 };
 
@@ -92,30 +92,32 @@ export const onUnReactEmotion = async ({
   messageId,
   currentUserId,
 }) => {
+
+  if (!conversationId || !messageId || !currentUserId)
+    return;
+
+  const [conversation, ortherUserId, message, isUnReactEmotion] = await Promise.all([
+    CONVERSATION_REPOSITORY.findOne({ _id: new ObjectId(conversationId), status: "active" }),
+    CONVERSATION_PARTICIPANT_REPOSITORY.findOtherUserIdByConversation(conversationId, currentUserId),
+    MESSAGE_REPOSITORY.findOne({ _id: new ObjectId(messageId), deletedBy: { $nin: [currentUserId] }, isRevoked: false }),
+    MESSAGE_REACTION_REPOSITORY.findOne({ messageId, userId: currentUserId })
+  ]);
+
+
+  if (!conversation) throw new Error("Not found conversation");
+  if (!ortherUserId) throw new Error("You are not allowed to perform this action. Please unblock the other person.");
+  if (!message) throw new Error("Not found message");
+  if (!isUnReactEmotion) throw new Error("Not found react emotion");
+
+  const block = await BLOCK_REPOSITORY.findByBlock(currentUserId, ortherUserId);
+  if (block?.status === 'blocked') {
+    throw new Error("You are not allowed to perform this action. Please unblock the other person.");
+  }
+
   const session = client.startSession();
 
   try {
-    if (!conversationId || !messageId || !currentUserId)
-      return;
-
     session.startTransaction();
-
-    const [conversation, ortherUserId, message, isUnReactEmotion] = await Promise.all([
-      CONVERSATION_REPOSITORY.findOne({ _id: new ObjectId(conversationId), status: "active" }, session),
-      CONVERSATION_PARTICIPANT_REPOSITORY.findOtherUserIdByConversation(conversationId, currentUserId),
-      MESSAGE_REPOSITORY.findOne({ _id: new ObjectId(messageId), deletedBy: { $nin: [currentUserId] }, isRevoked: false }, session),
-      MESSAGE_REACTION_REPOSITORY.findOne({ messageId, userId: currentUserId }, session)
-    ]);
-
-    if (!conversation) throw new Error("Not found conversation");
-    if (!ortherUserId) throw new Error("You are not allowed to perform this action. Please unblock the other person.");
-    if (!message) throw new Error("Not found message");
-    if (!isUnReactEmotion) throw new Error("Not found react emotion");
-
-    const block = await BLOCK_REPOSITORY.findByBlock(currentUserId, ortherUserId);
-    if (block?.status === 'blocked') {
-      throw new Error("You are not allowed to perform this action. Please unblock the other person.");
-    }
 
     await MESSAGE_REACTION_REPOSITORY.deleteOne(
       { messageId, userId: currentUserId },
@@ -124,20 +126,22 @@ export const onUnReactEmotion = async ({
 
     await session.commitTransaction();
 
-    const reactionsForSender = await MESSAGE_REACTION_REPOSITORY.findByMessageWithUserName({
-      messageId,
-      currentUserId: currentUserId,
-    });
+    const [reactionsForSender, reactionsForReceiver] = await Promise.all([
+      MESSAGE_REACTION_REPOSITORY.findByMessageWithUserName({
+        messageId,
+        currentUserId: currentUserId,
+      }),
+      MESSAGE_REACTION_REPOSITORY.findByMessageWithUserName({
+        messageId,
+        currentUserId: ortherUserId,
+      })
+    ])
 
     emitUnReactEmotion(currentUserId, {
       messageId,
       reactions: reactionsForSender,
     });
 
-    const reactionsForReceiver = await MESSAGE_REACTION_REPOSITORY.findByMessageWithUserName({
-      messageId,
-      currentUserId: ortherUserId,
-    });
 
     emitUnReactEmotion(ortherUserId, {
       messageId,
@@ -155,6 +159,6 @@ export const onUnReactEmotion = async ({
     }
     throw error;
   } finally {
-    session.endSession();
+    await session.endSession();
   }
 };

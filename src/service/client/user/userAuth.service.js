@@ -16,6 +16,10 @@ export const onRegister = async (payload) => {
   try {
     const existingUser = await USER_REPOSITORY.findByEmail(payload.email);
 
+    if (existingUser && existingUser.isActive) {
+      throw new Error("This email is already registered");
+    }
+
     const hashedPassword = await bcrypt.hash(payload.password, 10);
 
     const expiredVerifyTokenAt = new Date(Date.now() + 15 * 60 * 1000);
@@ -37,8 +41,9 @@ export const onRegister = async (payload) => {
       }
 
       await USER_REPOSITORY.updateById(
-        existingUser._id ,
-        { $set: {
+        existingUser._id,
+        {
+          $set: {
             fullname: payload.fullname,
             password: hashedPassword,
             verifyToken,
@@ -115,9 +120,9 @@ export const onLogin = async (payload) => {
     if (user.isBanned) {
       if (user.unBannedAt && new Date(user.unBannedAt) <= new Date()) {
         await USER_REPOSITORY.updateById(
-          user._id ,
+          user._id,
           {
-            $set : {
+            $set: {
               isBanned: false,
               banReason: "",
               unBannedAt: null,
@@ -145,7 +150,11 @@ export const onLogin = async (payload) => {
       user.password,
     );
 
-    if (!isPasswordValid) throw new Error("Incorrect password");
+    if (!isPasswordValid) {
+      const error = new Error("Incorrect password");
+      error.statusCode = 401;
+      throw error;
+    }
 
     const userFormat = {
       _id: user._id,
@@ -236,7 +245,7 @@ export const onForgotPassword = async (payload) => {
     };
 
     await USER_REPOSITORY.updateById(
-      result._id ,
+      result._id,
       {
         $set: {
           verifyToken,

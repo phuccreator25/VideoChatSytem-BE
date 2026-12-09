@@ -15,3 +15,5 @@ export const EMOTIONS = [
   "HAHA",
 ];
 
+export const URL_REGEX = /(https?:\/\/[^\s]+)/g;
+

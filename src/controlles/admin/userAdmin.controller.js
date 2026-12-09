@@ -10,7 +10,7 @@ const onGetDataUser = async(req, res, next) => {
         const page = Math.max(1, parseInt(req.query.page, 10) || 1);
         const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 10));
 
-        const { isActive, isOnline, isBanned, role, search } = req.query;
+        const { isActive, isOnline, isBanned, role, search, startDate, endDate } = req.query;
         const filter = {};
         
         const parsedIsActive = parseBooleanQuery(isActive);
@@ -28,6 +28,14 @@ const onGetDataUser = async(req, res, next) => {
 
         if (search && search.trim() !== '') {
             filter.search = search.trim();
+        }
+
+        if (startDate && String(startDate).trim() !== '') {
+            filter.startDate = String(startDate).trim();
+        }
+
+        if (endDate && String(endDate).trim() !== '') {
+            filter.endDate = String(endDate).trim();
         }
 
         const dataUsers = await USER_ADMIN_SERVICE.onGetDataUser({ filter, page, limit });

@@ -4,14 +4,14 @@ import { emitBlockUser, emitUnblockUser } from "../../sockets/emitters/block.emi
 
 const onBlock = async ({ currentUserId, UserBlockedId }) => {
     if (!currentUserId || !UserBlockedId) return;
-
-    const user = await USER_REPOSITORY.findById(UserBlockedId);
-
-    if (!user) throw new Error('User Not Found');
-
     if (currentUserId === UserBlockedId) throw new Error("You can't block yourself.");
 
-    const blockItem = await BLOCK_REPOSITORY.findByBlock(currentUserId, UserBlockedId);
+    const [user, blockItem] = await Promise.all([
+        USER_REPOSITORY.findById(UserBlockedId),
+        BLOCK_REPOSITORY.findByBlock(currentUserId, UserBlockedId)
+    ])
+
+    if (!user) throw new Error('User Not Found');
 
     if (blockItem && blockItem.status === 'blocked') throw new Error('You have blocked this person.');
 
@@ -48,15 +48,14 @@ const onBlock = async ({ currentUserId, UserBlockedId }) => {
 
 const onUnblock = async ({ currentUserId, UserBlockedId }) => {
     if (!currentUserId || !UserBlockedId) return;
-
-    const user = await USER_REPOSITORY.findById(UserBlockedId);
-
-    if (!user) throw new Error('User Not Found');
-
     if (currentUserId === UserBlockedId) throw new Error("You can't unblock yourself.");
 
-    const blockItem = await BLOCK_REPOSITORY.findByBlock(currentUserId, UserBlockedId);
+    const [user, blockItem] = await Promise.all([
+        USER_REPOSITORY.findById(UserBlockedId),
+        BLOCK_REPOSITORY.findByBlock(currentUserId, UserBlockedId)
+    ]);
 
+    if (!user) throw new Error('User Not Found');
     if (!blockItem) throw new Error('You have not blocked this person.');
 
     const dataUpdated = {
@@ -89,8 +88,8 @@ const onGetListBlockUser = async ({ currentUserId }) => {
     return await BLOCK_REPOSITORY.findMany({ blockerId: currentUserId });
 };
 
-export const BLOCK_SERVICE ={
+export const BLOCK_SERVICE = {
     onBlock,
     onUnblock,
     onGetListBlockUser
-}
+}   

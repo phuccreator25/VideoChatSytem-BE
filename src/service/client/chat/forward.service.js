@@ -132,7 +132,7 @@ export const onForwardMessageSingle = async ({ messageId, targetUserId, senderId
       const url = match[0];
 
       linkPreviewQueue.add(
-        "get-link-preview",
+        "link-preview-queue",
         {
           messageId: newMsgId,
           url,

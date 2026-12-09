@@ -156,10 +156,12 @@ const onAccept = async (payload, curretnUserId) => {
       CONTACTS_REPOSITORY.findContactItem(data.senderId, data.receiverId)
     ]);
 
-    await Promise.all([
-      !receiverHasSender ? CONTACTS_REPOSITORY.createOne({ ownerId: data.receiverId, contactUserId: data.senderId, nickname: null }, session) : Promise.resolve(),
-      !senderHasReceiver ? CONTACTS_REPOSITORY.createOne({ ownerId: data.senderId, contactUserId: data.receiverId, nickname: null }, session) : Promise.resolve()
-    ]);
+    if (!receiverHasSender) {
+      await CONTACTS_REPOSITORY.createOne({ ownerId: data.receiverId, contactUserId: data.senderId, nickname: null }, session);
+    }
+    if (!senderHasReceiver) {
+      await CONTACTS_REPOSITORY.createOne({ ownerId: data.senderId, contactUserId: data.receiverId, nickname: null }, session);
+    }
 
     await session.commitTransaction();
 

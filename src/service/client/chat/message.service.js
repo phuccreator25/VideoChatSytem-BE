@@ -12,6 +12,7 @@ import { CONVERSATION_MODEL } from "../../../models/conversation.model.js";
 import { UPLOAD_SERVICE } from "../upload.service.js";
 import { validateFileCount } from "../../../validations/upload.validation.js";
 import { onTranslate } from "../../../helper/translate.js";
+import { URL_REGEX } from "../../../data/message.data.js";
 
 const onSendMessageJob = async ({ message, files, conversationId, currentUserId, isResend = false }) => {
   try {
@@ -40,7 +41,7 @@ const onSendMessageJob = async ({ message, files, conversationId, currentUserId,
   }
 }
 
-const validateDataMessage = async ({ conversationId, currentUserId, session }) => {
+const validateDataMessage = async ({ conversationId, currentUserId }) => {
   if (!conversationId) {
     throw new Error("Not found conversation.");
   }
@@ -50,9 +51,9 @@ const validateDataMessage = async ({ conversationId, currentUserId, session }) =
   }
 
   const [conversation, participants] = await Promise.all([
-    CONVERSATION_REPOSITORY.findOne({ _id: new ObjectId(conversationId) }, session),
-    CONVERSATION_PARTICIPANT_REPOSITORY.find({ conversationId, leftAt: null }, session)
-  ]);
+    CONVERSATION_REPOSITORY.findOne({ _id: new ObjectId(conversationId) }),
+    CONVERSATION_PARTICIPANT_REPOSITORY.find({ conversationId, leftAt: null })
+  ])
 
   const currentParticipant = participants.find(p => p.userId === currentUserId);
   const receiverParticipant = participants.find(p => p.userId !== currentUserId);
@@ -102,7 +103,7 @@ const buildAttachmentsPayload = (files, message, now) => {
 const processResendMessageFlow = async ({
   existingMessage,
   message,
-  files,
+  hasFiles,
   attachments,
   currentUserId,
   session,
@@ -134,27 +135,17 @@ const processResendMessageFlow = async ({
   );
   createdMessage.tempMessageId = message.tempMessageId;
 
-  if (session.inTransaction()) {
-    await session.commitTransaction();
-  }
+  const filesPresign =
+    hasFiles
+      ? attachments.filter((att) => pendingOrFailedTempIds.has(att.tempAttachmentId))
+      : [];
 
-  let presignedUrls = [];
-  if (files.length > 0) {
-    const filesPresign = attachments.filter((att) => pendingOrFailedTempIds.has(att.tempAttachmentId));
-    if (filesPresign.length > 0) {
-      presignedUrls = await UPLOAD_SERVICE.onPresignURL({
-        files: filesPresign,
-        type: "message",
-      });
-    }
-  }
-
-  return { ...createdMessage, presignedUrls };
+  return { createdMessage, filesPresign };
 };
 
 const processNewMessage = async ({
   message,
-  files,
+  hasFiles,
   attachments,
   conversationId,
   currentUserId,
@@ -164,7 +155,6 @@ const processNewMessage = async ({
 }) => {
   const content = message?.content?.trim() || "";
   const hasGif = message?.gifUrl;
-  const hasFiles = files.length > 0;
   const messageType = hasFiles ? "file" : hasGif ? "gif" : "text";
   const isOnlineReceiver = isUserOnline(receiverParticipant.userId);
 
@@ -207,7 +197,7 @@ const processNewMessage = async ({
     updatedAt: now,
     status: CONVERSATION_MODEL.conversationStatus.ACTIVE,
     deletedBy: [],
-  }
+  };
 
   const messageDelivery = {
     messageId,
@@ -219,10 +209,14 @@ const processNewMessage = async ({
     updatedAt: now,
   };
 
-  await Promise.all([
-    message.type !== "file" ? MESSAGE_DELIVERY_REPOSITORY.createOne(messageDelivery, session) : Promise.resolve(),
-    CONVERSATION_REPOSITORY.updateOne({ _id: new ObjectId(conversationId) }, { $set: updateConversationData }, session)
-  ]);
+  if (message.type !== "file") {
+    await MESSAGE_DELIVERY_REPOSITORY.createOne(messageDelivery, session);
+  }
+  await CONVERSATION_REPOSITORY.updateOne(
+    { _id: new ObjectId(conversationId) },
+    { $set: updateConversationData },
+    session
+  );
 
   const createdMessage = await MESSAGE_REPOSITORY.findMessageAfterSend(
     messageCreated._id,
@@ -231,42 +225,35 @@ const processNewMessage = async ({
   );
   createdMessage.tempMessageId = message.tempMessageId;
 
-  await session.commitTransaction();
+  const afterCommit = async () => {
+    if (!hasFiles) {
+      emitNewMessages(receiverParticipant.userId, createdMessage);
+      emitNewMessages(currentUserId, createdMessage);
+    }
 
-  if (!hasFiles) {
-    emitNewMessages(receiverParticipant.userId, createdMessage);
-    emitNewMessages(currentUserId, createdMessage);
-  }
+    const match = content.match(URL_REGEX);
+    if (match && match.length === 1 && messageType === "text" && !hasFiles && !hasGif) {
+      await linkPreviewQueue.add(
+        "link-preview-queue",
+        {
+          messageId,
+          url: match[0],
+          currentUserId,
+          ortherUserId: receiverParticipant.userId,
+        },
+        {
+          attempts: 3,
+          backoff: { delay: 1000, type: "exponential" },
+        }
+      ).catch((error) => console.error("Error adding link-preview-queue job to queue:", error));
+    }
+  };
 
-  const URL_REGEX = /(https?:\/\/[^\s]+)/g;
-  const match = content.match(URL_REGEX);
-
-  if (match && match.length === 1 && messageType === "text" && !hasFiles && !hasGif) {
-    const url = match[0];
-    linkPreviewQueue.add(
-      "get-link-preview",
-      {
-        messageId,
-        url,
-        currentUserId,
-        ortherUserId: receiverParticipant.userId,
-      },
-      {
-        attempts: 3,
-        backoff: { delay: 1000, type: "exponential" },
-      }
-    );
-  }
-
-  let presignedUrls = [];
-  if (hasFiles) {
-    presignedUrls = await UPLOAD_SERVICE.onPresignURL({
-      files: attachments,
-      type: "message",
-    });
-  }
-
-  return { ...createdMessage, presignedUrls };
+  return {
+    createdMessage,
+    filesPresign: hasFiles ? attachments : [],
+    afterCommit,
+  };
 };
 
 export const onSendMessage = (payload) => onSendMessageJob(payload);
@@ -290,66 +277,75 @@ export const processSendMessage = async ({
     throw new Error("Please enter the message content");
   }
 
+  const { receiverParticipant } = await validateDataMessage({
+    conversationId,
+    currentUserId,
+  });
+
   const session = client.startSession();
 
-  try {
-    session.startTransaction();
+  const isValidObjectId = (id) =>
+    id && typeof id === "string" && ObjectId.isValid(id) && new ObjectId(id).toString() === id;
 
-    const { receiverParticipant } = await validateDataMessage({
-      conversationId,
-      currentUserId,
-      session,
+  try {
+    let result;
+
+    await session.withTransaction(async () => {
+      const now = new Date();
+      const attachments = buildAttachmentsPayload(fileList, message, now);
+
+      let existingMessage = null;
+      if (isValidObjectId(message?.messageId)) {
+        existingMessage = await MESSAGE_REPOSITORY.findOne(
+          { _id: new ObjectId(message.messageId) },
+          session
+        );
+      }
+
+      if (message?.isResend && !existingMessage) {
+        throw new Error("Message not found to resend.");
+      }
+
+      if (existingMessage) {
+        result = await processResendMessageFlow({
+          existingMessage,
+          message,
+          hasFiles,
+          attachments,
+          currentUserId,
+          session,
+        });
+      } else {
+        result = await processNewMessage({
+          message,
+          hasFiles,
+          attachments,
+          conversationId,
+          currentUserId,
+          receiverParticipant,
+          now,
+          session,
+        });
+      }
+    }, {
+      timeoutMS: 15000, // Tối đa 15 giây cho cả transaction lẫn retry
     });
 
-    const now = new Date();
-    const attachments = buildAttachmentsPayload(files, message, now);
+    if (!result) throw new Error("Transaction (send message) completed without result");
 
-    let existingMessage = null;
-    const isValidObjectId = (id) =>
-      id && typeof id === "string" && ObjectId.isValid(id) && new ObjectId(id).toString() === id;
+    result.afterCommit?.();
 
-    if (isValidObjectId(message?.messageId)) {
-      existingMessage = await MESSAGE_REPOSITORY.findOne(
-        { _id: new ObjectId(message.messageId) },
-        session
-      );
-    }
-
-    if (message?.isResend && !existingMessage) {
-      throw new Error("Message not found to resend.");
-    }
-
-    let result;
-    if (existingMessage) {
-      result = await processResendMessageFlow({
-        existingMessage,
-        message,
-        files,
-        attachments,
-        currentUserId,
-        session,
-      });
-    } else {
-      result = await processNewMessage({
-        message,
-        files,
-        attachments,
-        conversationId,
-        currentUserId,
-        receiverParticipant,
-        now,
-        session,
+    let presignedUrls = [];
+    if (result.filesPresign?.length > 0) {
+      presignedUrls = await UPLOAD_SERVICE.onPresignURL({
+        files: result.filesPresign,
+        type: "message",
       });
     }
 
-    await session.commitTransaction();
-    return result;
-
+    return { ...result.createdMessage, presignedUrls };
   } catch (error) {
     console.log("Error occurred while processing message:", message);
-    if (session.inTransaction()) {
-      await session.abortTransaction();
-    }
     throw error;
   } finally {
     await session.endSession();

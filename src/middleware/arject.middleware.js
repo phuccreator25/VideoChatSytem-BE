@@ -1,8 +1,11 @@
 import aj from "../config/arject.js";
 import { isSpoofedBot } from "@arcjet/inspect";
+import env from "../config/env.js";
 
 export const arjectProtection = async (req, res, next) => {
     try {
+        if (env.NODE_ENV == 'development') return next();
+
         const decision = await aj.protect(req)
 
         if (decision.isDenied()) {

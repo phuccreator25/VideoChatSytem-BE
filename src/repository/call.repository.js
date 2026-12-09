@@ -1,4 +1,5 @@
 import { GET_DB } from "../config/database.js";
+import { callEndReasons, callStatuses } from "../data/call.data.js";
 import { CALL_MODEL } from "../models/call.model.js";
 import { USER_MODEL } from "../models/user.model.js";
 
@@ -45,7 +46,13 @@ const findCallsByAdmin = async ({ filters = {}, page = 1, limit = 10 }) => {
     const { search, status, type, endReason, startDate, endDate } = filters;
 
     const matchCall = {};
-    if (status && status !== 'all') matchCall.status = status;
+    if (status && status !== 'all') {
+      if (status === 'failed') {
+        matchCall.endReason = callEndReasons.NETWORK_LOST;
+      } else {
+        matchCall.status = status;
+      }
+    }
     if (type && type !== 'all') matchCall.type = type;
     if (endReason && endReason !== 'all') matchCall.endReason = endReason;
 
@@ -218,11 +225,140 @@ const findCallsByAdmin = async ({ filters = {}, page = 1, limit = 10 }) => {
 };
 
 
+const countData = async ({ filters = {} } = {}) => {
+  return await GET_DB()
+    .collection(CALL_MODEL.COLLECTION_CALL_NAME)
+    .countDocuments(filters);
+};
+
+const getAvgDuration = async ({ filters = {} } = {}) => {
+  const [result] = await GET_DB()
+    .collection(CALL_MODEL.COLLECTION_CALL_NAME)
+    .aggregate([
+      {
+        $match: {
+          ...filters,
+          duration: { $gt: 0 },
+        },
+      },
+      {
+        $group: {
+          _id: null,
+          avgDuration: { $avg: "$duration" },
+        },
+      },
+    ])
+    .toArray();
+
+  return Math.round(result?.avgDuration ?? 0);
+};
+
+const aggregateVolumeByTime = async ({
+  startDate,
+  endDate,
+  granularity = "day",
+}) => {
+  const format = granularity === "hour" ? "%H:00" : "%Y-%m-%d";
+
+  return await GET_DB()
+    .collection(CALL_MODEL.COLLECTION_CALL_NAME)
+    .aggregate([
+      {
+        $match: {
+          createdAt: { $gte: startDate, $lte: endDate },
+        },
+      },
+      {
+        $group: {
+          _id: {
+            $dateToString: {
+              format,
+              date: "$createdAt",
+              timezone: "Asia/Ho_Chi_Minh",
+            },
+          },
+          count: { $sum: 1 },
+        },
+      },
+    ])
+    .toArray();
+};
+
+const aggregateCallStatus = async ({ startDate, endDate }) => {
+  const [result] = await GET_DB()
+    .collection(CALL_MODEL.COLLECTION_CALL_NAME)
+    .aggregate([
+      {
+        $match: {
+          createdAt: { $gte: startDate, $lte: endDate },
+        },
+      },
+      {
+        $group: {
+          _id: null,
+          failedCount: {
+            $sum: {
+              $cond: [{ $eq: ["$endReason", callEndReasons.NETWORK_LOST] }, 1, 0],
+            },
+          },
+          completedCount: {
+            $sum: {
+              $cond: [
+                {
+                  $and: [
+                    { $eq: ["$status", callStatuses.COMPLETED] },
+                    { $ne: ["$endReason", callEndReasons.NETWORK_LOST] },
+                  ],
+                },
+                1,
+                0,
+              ],
+            },
+          },
+          missedCount: {
+            $sum: {
+              $cond: [
+                {
+                  $and: [
+                    {
+                      $in: [
+                        "$status",
+                        [
+                          callStatuses.MISSED,
+                          callStatuses.REJECTED,
+                          callStatuses.CANCELLED,
+                        ],
+                      ],
+                    },
+                    { $ne: ["$endReason", callEndReasons.NETWORK_LOST] },
+                  ],
+                },
+                1,
+                0,
+              ],
+            },
+          },
+        },
+      },
+    ])
+    .toArray();
+
+  return {
+    completedCount: result?.completedCount ?? 0,
+    missedCount: result?.missedCount ?? 0,
+    failedCount: result?.failedCount ?? 0,
+  };
+};
+
 export const CALL_REPOSITORY = {
     createOne,
     updateOne,
     findOne,
     updateMany,
     findMany,
-    findCallsByAdmin
+    findCallsByAdmin,
+    countData,
+    getAvgDuration,
+    aggregateVolumeByTime,
+    aggregateCallStatus,
 }

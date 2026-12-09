@@ -3,8 +3,9 @@ import { GET_DB } from "../config/database.js";
 import { MESSAGE_REACTION_MODEL } from "../models/messageReaction.model.js";
 
 const findOne = async (filters, session = null) => {
+  const options = session ? { session } : undefined;
   return await GET_DB().collection(MESSAGE_REACTION_MODEL.COLLECTION_MESSAGE_REACTION_NAME)
-    .findOne(filters, session)
+    .findOne(filters, options);
 }
 
 const createOne = async (data, session = null) => {
@@ -150,8 +151,9 @@ const findByMessageWithUserName = async ({ messageId, currentUserId }) => {
 };
 
 const deleteOne = async (filters, session = null) => {
+  const options = session ? { session } : undefined;
   return await GET_DB().collection(MESSAGE_REACTION_MODEL.COLLECTION_MESSAGE_REACTION_NAME)
-    .deleteOne(filters, session);
+    .deleteOne(filters, options);
 }
 
 export const MESSAGE_REACTION_REPOSITORY = {

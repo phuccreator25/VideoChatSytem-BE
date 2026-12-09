@@ -61,6 +61,8 @@ const COLLECTION_CALL_SCHEMA = Joi.object({
     retryCount: Joi.number()
         .default(0),
 
+    hasScreenShare: Joi.boolean().default(false),
+
     createdAt: Joi.date().default(() => new Date()),
     updatedAt: Joi.date().allow(null).default(null),
 });

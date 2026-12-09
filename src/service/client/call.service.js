@@ -1,5 +1,5 @@
 import { CALL_REPOSITORY } from '../../repository/call.repository.js';
-import { callEndReasons, callStatuses, participantRoles, participantStatuses, vectorStatus } from '../../data/call.data.js';
+import { callEndReasons, callStatuses, participantRoles, participantStatuses, TURN_CACHE_KEY, TURN_CACHE_TTL, vectorStatus } from '../../data/call.data.js';
 import { ObjectId } from 'mongodb';
 import { emitAcceptCall, emitCallEnd } from '../../sockets/emitters/call.emiter.js';
 import { endCallSession, isUserOnline, removeSharingScreen, clearCallTimer, removePendingOffer } from '../../sockets/socketStore.js';
@@ -13,22 +13,47 @@ import env from '../../config/env.js';
 import { GEMINI_SERVICE } from './AI/gemini.service.js';
 import { onIngestionDataCall } from '../../n8n/ingestionDataCall.js';
 import { BLOCK_REPOSITORY } from '../../repository/block.repository.js';
+import { REDIS } from '../../cache/redis.js';
+import { CHATBOT_LOG_REPOSITORY } from '../../repository/chatbotLog.repository.js';
 
 const onGetTurnCredentials = async () => {
     try {
-        // Gọi API của Metered để lấy danh sách iceServers xịn, đã được xác thực sẵn
-        const response = await axios.get("https://nguyentruongphuc.metered.live/api/v1/turn/credentials?apiKey=c899fd119eb94b17b7a94ea8525dd5be2946");
+        try {
+            const cachedCredentials = await REDIS.redisGet(TURN_CACHE_KEY);
+            if (cachedCredentials) {
+                return {
+                    success: true,
+                    iceServers: JSON.parse(cachedCredentials)
+                };
+            }
+        } catch (redisError) {
+            console.warn("Redis cache read error for TURN credentials:", redisError);
+        }
+
+        const response = await axios.get(`${env.METERED_API_KEY}`, { timeout: 5000 });
+        const iceServers = response.data;
+
+        if (iceServers && Array.isArray(iceServers) && iceServers.length > 0) {
+            try {
+                await REDIS.redisSet({
+                    key: TURN_CACHE_KEY,
+                    value: JSON.stringify(iceServers),
+                    ttl: TURN_CACHE_TTL
+                });
+            } catch (redisSetError) {
+                console.warn("Redis cache write error for TURN credentials:", redisSetError);
+            }
+        }
 
         return {
             success: true,
-            iceServers: response.data
+            iceServers
         };
     } catch (error) {
         console.error("Lỗi khi lấy thông tin TURN từ Metered:", error);
-        // Fallback về STUN miễn phí để tránh crash app
         return {
             success: true,
-            iceServers: [{ urls: "stun:stun.l.google.com:19302" }]
+            iceServers: [{ urls: "stun:stun.l.google.com:19302" }] // stun free 
         };
     }
 };
@@ -51,12 +76,8 @@ const onMakeCall = async ({ data }) => {
 
     //Nếu có cuộc gọi đang diễn ra thì không cho gọi
     const activeCall = await CALL_REPOSITORY.findOne({
-        participants: {
-            $elemMatch: {
-                userId: calleeId.toString(),
-                status: { $in: [callStatuses.ACTIVE, callStatuses.RINGING] }
-            }
-        }
+        status: { $in: [callStatuses.ACTIVE, callStatuses.RINGING] },
+        "participants.userId": calleeId.toString(),
     });
 
     if (activeCall) {
@@ -91,223 +112,250 @@ const onMakeCall = async ({ data }) => {
     return newCall;
 }
 
+const ACTIVE_STATUSES = [callStatuses.RINGING, callStatuses.ACTIVE];
+const ALLOWED_REASONS = new Set([
+    callEndReasons.NORMAL,
+    callEndReasons.NETWORK_LOST,
+    callEndReasons.TIMEOUT,
+    callStatuses.REJECTED,
+    callStatuses.CANCELLED,
+    callStatuses.MISSED,
+]);
+
+const isGone = (p) =>
+    p.leftAt != null ||
+    p.joinStatus === participantStatuses.REJECTED ||
+    p.joinStatus === participantStatuses.MISSED;
+
+export function resolveEnd({ call, currentUserId, reason, now }) {
+    const participants = call.participants.map((p) => ({ ...p }));
+    const currentUser = participants.find((p) => String(p.userId) === currentUserId);
+    if (!currentUser) throw new Error('Current user is not a participant in this call');
+
+    // check xem user đã rời call chưa
+    if (isGone(currentUser)) return { finish: true };
+
+    if (currentUser.joinStatus === participantStatuses.PENDING) {
+        currentUser.joinStatus = participantStatuses.REJECTED;
+    } else if (currentUser.joinStatus === participantStatuses.ACCEPTED) {
+        currentUser.leftAt = now;
+    }
+
+    const remainUsers = participants.filter((p) => !isGone(p));
+    if (remainUsers.length > 1) {
+        return { finish: false, shouldClose: false, participants, status: call.status };
+    }
+
+    // tắt call
+    const hasJoined = participants.some(
+        (p) =>
+            p.role === participantRoles.CALLEE &&
+            (p.joinStatus === participantStatuses.ACCEPTED || p.joinedAt != null)
+    );
+
+    let logStatus;
+    let dbEndReason;
+    let socketReason;
+    const caller = participants.find((p) => p.role === participantRoles.CALLER);
+    const isCallerEnd = caller && String(caller.userId) === currentUserId;
+
+    if (hasJoined) {
+        logStatus = callStatuses.COMPLETED;
+        dbEndReason =
+            reason === callEndReasons.NETWORK_LOST
+                ? callEndReasons.NETWORK_LOST
+                : callEndReasons.NORMAL;
+        socketReason = reason ?? null;
+    } else {
+        //0 ai join
+        if (reason === callEndReasons.TIMEOUT || reason === callStatuses.MISSED) {
+            logStatus = callStatuses.MISSED;
+            dbEndReason = callEndReasons.TIMEOUT;
+            socketReason = callEndReasons.TIMEOUT;
+        } else if (reason === callEndReasons.NETWORK_LOST) {
+            logStatus = callStatuses.CANCELLED;
+            dbEndReason = callEndReasons.NETWORK_LOST;
+            socketReason = callEndReasons.NETWORK_LOST;
+        } else if (isCallerEnd) {
+            logStatus = callStatuses.CANCELLED;
+            dbEndReason = callEndReasons.NORMAL;
+            socketReason = callStatuses.CANCELLED;
+        } else if (currentUser.role === participantRoles.CALLEE) {
+            logStatus = callStatuses.REJECTED;
+            dbEndReason = callEndReasons.NORMAL;
+            socketReason = callStatuses.REJECTED;
+        } else {
+            logStatus = callStatuses.MISSED;
+            dbEndReason = callEndReasons.TIMEOUT;
+            socketReason = callStatuses.MISSED;
+        }
+    }
+
+    // cập nhật lại call cuối cùng
+    participants.forEach((p) => {
+        if (p.joinStatus === participantStatuses.ACCEPTED && p.leftAt == null) p.leftAt = now;
+        if (p.joinStatus === participantStatuses.PENDING) p.joinStatus = participantStatuses.MISSED;
+    });
+
+    return {
+        finish: false,
+        shouldClose: true,
+        participants,
+        status: logStatus,
+        callerId: caller ? caller.userId : participants[0]?.userId,
+        isCallerEnd,
+        dbEndReason,
+        socketReason,
+    };
+}
+
 const onEndCall = async ({ callId, currentUserId, reason = null }) => {
+    if (!callId || typeof callId !== 'string') {
+        throw new Error(`Invalid callId: ${JSON.stringify(callId)}`);
+    }
+    if (!currentUserId) throw new Error('Invalid user credentials');
+
+    let finalReason = reason;
+    if (finalReason != null && !ALLOWED_REASONS.has(finalReason)) { // Không đúng reason thì dừng 
+        finalReason = null;
+    }
+
+    const _id = new ObjectId(callId);
     const session = client.startSession();
+
     try {
-        session.startTransaction();
+        const result = await session.withTransaction(
+            async () => {
+                const call = await CALL_REPOSITORY.findOne({ _id }, session);
+                if (!call) throw new Error('Call not found');
+                if (!ACTIVE_STATUSES.includes(call.status)) return { finish: true, call };
 
-        if (!callId || typeof callId !== 'string' || !/^[0-9a-fA-F]{24}$/.test(callId)) {
-            throw new Error(`Invalid callId: ${JSON.stringify(callId)}. Must be a 24-character hex string.`);
-        }
+                const now = new Date();
+                const dataResolves = resolveEnd({ call, currentUserId, reason: finalReason, now });
+                if (dataResolves.finish) return { finish: true, call };
 
-        const call = await CALL_REPOSITORY.findOne({ _id: new ObjectId(callId) });
+                const hasTranscript = Array.isArray(call.transcript) && call.transcript.length > 0;
+                const isCompleted = dataResolves.status === callStatuses.COMPLETED;
+                const isAlreadyVector = call.isVectorStatus === vectorStatus.COMPLETED || call.isVectorStatus === vectorStatus.PENDING;
+                const shouldTriggerRagWebhook = dataResolves.shouldClose && isCompleted && hasTranscript && !isAlreadyVector;
+                const durationSec =
+                    dataResolves.shouldClose && isCompleted && call.startedAt
+                        ? Math.max(0, Math.floor((now - call.startedAt) / 1000))
+                        : 0;
 
-        if (!call) { throw new Error("Call not found"); }
+                const $set = {
+                    participants: dataResolves.participants,
+                    status: dataResolves.status,
+                    updatedAt: now,
+                };
 
-        if (call.status !== callStatuses.RINGING && call.status !== callStatuses.ACTIVE) {
-            return call;
-        }
-
-        // Tìm participant hiện tại thực hiện hành động cúp máy
-        const currentParticipant = call.participants.find(
-            (participant) => participant.userId.toString() === currentUserId.toString()
-        );
-
-        if (!currentParticipant) {
-            throw new Error("Current user is not a participant in this call");
-        }
-
-        // Cập nhật trạng thái rời cuộc gọi của participant này
-        if (currentParticipant.joinStatus === participantStatuses.PENDING) {
-            currentParticipant.joinStatus = participantStatuses.REJECTED;
-        } else if (currentParticipant.joinStatus === participantStatuses.ACCEPTED) {
-            if (currentParticipant.leftAt === null) {
-                currentParticipant.leftAt = new Date();
-            }
-        }
-
-        // Đếm số participant còn lại đang hoạt động
-        const activeParticipants = call.participants.filter(
-            (p) => p.joinStatus !== participantStatuses.REJECTED &&
-                p.joinStatus !== participantStatuses.MISSED &&
-                p.leftAt === null
-        );
-
-        let updatedStatus = call.status;
-        let shouldCloseUI = false;
-
-
-        // Nếu số người hoạt động còn lại <= 1, đóng cuộc gọi hoàn toàn
-        if (activeParticipants.length <= 1) {
-            shouldCloseUI = true;
-
-            const hasJoined = call.participants.some(
-                p => p.role === participantRoles.CALLEE &&
-                    (p.joinStatus === participantStatuses.ACCEPTED || p.joinedAt !== null)
-            );
-
-            updatedStatus = hasJoined ? callStatuses.COMPLETED : callStatuses.REJECTED;
-            call.endedAt = new Date();
-
-            call.participants.forEach(p => {
-                if (p.joinStatus === participantStatuses.ACCEPTED && p.leftAt === null) {
-                    p.leftAt = new Date();
+                if (dataResolves.shouldClose) {
+                    $set.endedAt = now;
+                    $set.duration = durationSec;
+                    $set.endReason = dataResolves.dbEndReason;
+                    $set.isVectorStatus = shouldTriggerRagWebhook ? vectorStatus.PENDING : vectorStatus.FAILED;
                 }
-                if (p.joinStatus === participantStatuses.PENDING) {
-                    p.joinStatus = participantStatuses.MISSED;
-                }
-            });
-        }
 
-        const hasTranscript = Array.isArray(call.transcript) && call.transcript.length > 0;
-        const isCompleted = updatedStatus === callStatuses.COMPLETED;
-        const durationSec = isCompleted && call.endedAt && call.startedAt
-            ? Math.max(0, Math.floor((call.endedAt - call.startedAt) / 1000))
-            : 0;
+                const updateCall = await CALL_REPOSITORY.updateOne(
+                    { _id, status: { $in: ACTIVE_STATUSES } },
+                    { $set },
+                    session
+                );
+                if (updateCall.matchedCount === 0) return { finish: true, call };
 
-        //Check xem hook bắn chưa
-        const shouldTriggerRagWebhook = shouldCloseUI && isCompleted && hasTranscript && !call.isVectorIndexed;
+                let createdCallMessage = null;
+                if (dataResolves.shouldClose) {
+                    createdCallMessage = await MESSAGE_REPOSITORY.createOne(
+                        {
+                            conversationId: call.conversationId,
+                            senderId: dataResolves.callerId,
+                            messageType: messageTypes.CALL,
+                            type: 'call',
+                            callInfo: {
+                                callId,
+                                callType: call.type,
+                                status: dataResolves.status,
+                                duration: durationSec,
+                                hasTranscript,
+                            },
+                            content: `${call.type === 'video' ? 'Video call' : 'Voice call'} ${dataResolves.status}`,
+                            status: 'sent',
+                            createdAt: now,
+                        },
+                        session
+                    );
 
-        let createdCallMessage = null;
-        let endReason = null;
-        let callLogStatus = updatedStatus;
+                    const otherParticipants = dataResolves.participants.filter(
+                        (p) => String(p.userId) !== String(dataResolves.callerId)
+                    );
 
-        // Ghi MESSAGE & DELIVERY KHI CUỘC GỌI HOÀN TOÀN KẾT THÚC
-        if (shouldCloseUI) {
-            const callerId = call.participants[0]?.userId;
-
-            if (!isCompleted) {
-                if (reason === callEndReasons.TIMEOUT || reason === callStatuses.MISSED) {
-                    callLogStatus = callStatuses.MISSED;
-                    endReason = callEndReasons.TIMEOUT;
-                } else {
-                    const callerParticipant = call.participants.find(p => p.role === participantRoles.CALLER);
-                    const isCallerEnd = callerParticipant && callerParticipant.userId.toString() === currentUserId.toString();
-                    const isCalleeReject = currentParticipant && currentParticipant.role === participantRoles.CALLEE;
-
-                    if (isCallerEnd) {
-                        callLogStatus = callStatuses.CANCELLED;
-                        endReason = callEndReasons.NORMAL;
-                    } else if (isCalleeReject) {
-                        callLogStatus = callStatuses.REJECTED;
-                        endReason = callEndReasons.NORMAL;
-                    } else {
-                        callLogStatus = callStatuses.MISSED;
-                        endReason = callEndReasons.TIMEOUT;
+                    for (const recipient of otherParticipants) {
+                        await MESSAGE_DELIVERY_REPOSITORY.createOne(
+                            {
+                                messageId: createdCallMessage._id.toString(),
+                                userId: recipient.userId,
+                                deliveredAt: isUserOnline(recipient.userId) ? now : null,
+                                conversationId: call.conversationId,
+                                readAt: null,
+                                createdAt: now,
+                                updatedAt: now,
+                            },
+                            session
+                        );
                     }
                 }
+
+                return {
+                    finish: false,
+                    call,
+                    createdCallMessage,
+                    dataResolves,
+                    shouldTriggerRagWebhook,
+                    updatedCall: { ...call, ...$set },
+                };
+            },
+            { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' } }
+        );
+
+        if (result.finish) return result.call;
+
+        const { call, dataResolves, createdCallMessage, shouldTriggerRagWebhook, updatedCall } = result;
+
+        try {
+            if (shouldTriggerRagWebhook) {
+                await onIngestionDataCall({ callId }); // update transcript lên DB
             }
 
-            if (reason === callEndReasons.NETWORK_LOST) {
-                endReason = callEndReasons.NETWORK_LOST;
+            if (dataResolves.shouldClose && createdCallMessage) {
+                const messageCreated = await MESSAGE_REPOSITORY.findMessageAfterSend(createdCallMessage._id);
+                dataResolves.participants.forEach((p) => {
+                    emitNewMessages(p.userId, messageCreated);
+                });
             }
 
-            // Tạo Message Log Cuộc Gọi
-            createdCallMessage = await MESSAGE_REPOSITORY.createOne({
-                conversationId: call.conversationId,
-                senderId: callerId,
-                messageType: messageTypes.CALL,
-                type: 'call',
-                callInfo: {
-                    callId: callId,
-                    callType: call.type,
-                    status: callLogStatus,
-                    duration: durationSec,
-                    hasTranscript: hasTranscript,
-                },
-                content: `${call.type === "video" ? "Video call" : "Voice call"} ${callLogStatus}`,
-                status: 'sent',
-                createdAt: new Date(),
-            }, session);
-
-            // Tạo Message Delivery cho các thành viên khác
-            const otherParticipants = call.participants.filter(
-                (p) => p.userId.toString() !== callerId.toString()
-            );
-
-            await Promise.all(
-                otherParticipants.map((recipient) =>
-                    MESSAGE_DELIVERY_REPOSITORY.createOne({
-                        messageId: createdCallMessage._id.toString(),
-                        userId: recipient.userId,
-                        deliveredAt: isUserOnline(recipient.userId) ? new Date() : null,
-                        conversationId: call.conversationId,
-                        readAt: null,
-                        createdAt: new Date(),
-                        updatedAt: new Date(),
-                    }, session)
-                )
-            );
-        }
-
-        // Cập nhật trạng thái Call vào Database
-        await CALL_REPOSITORY.updateOne({
-            _id: new ObjectId(callId)
-        }, {
-            $set: {
-                status: callLogStatus,
-                endedAt: call.endedAt,
-                updatedAt: new Date(),
-                participants: call.participants,
-                isVectorIndexed: shouldTriggerRagWebhook ? vectorStatus.PENDING : vectorStatus.FAILED,
-                duration: durationSec,
-                endReason: endReason ?? callEndReasons.NORMAL,
+            if (dataResolves.shouldClose) {
+                endCallSession(call.conversationId);
+                removeSharingScreen(callId);
+                clearCallTimer(callId);
+                dataResolves.participants.forEach((p) => removePendingOffer(p.userId));
             }
-        }, session);
 
-        await session.commitTransaction();
-        session.endSession();
-
-        //Webhook
-        if (shouldTriggerRagWebhook) {
-            await onIngestionDataCall({ callId })
-        }
-
-        if (shouldCloseUI && createdCallMessage) {
-            const messageCreated = await MESSAGE_REPOSITORY.findMessageAfterSend(createdCallMessage._id);
-
-            call.participants.forEach((participant) => {
-                emitNewMessages(participant.userId, messageCreated);
+            dataResolves.participants.forEach((p) => {
+                emitCallEnd(p.userId, {
+                    callId,
+                    userIdWhoLeft: currentUserId,
+                    shouldCloseUI: dataResolves.shouldClose,
+                    updatedCall,
+                    reason: dataResolves.shouldClose ? dataResolves.socketReason : null,
+                });
             });
+        } catch (sideEffectErr) {
+            console.error('onEndCall side-effects failed:', sideEffectErr);
         }
 
-        const finalCallData = await CALL_REPOSITORY.findOne({ _id: new ObjectId(callId) });
-
-        // Xác định lý do cuộc gọi kết thúc
-        let finalReason = reason;
-        if (!finalReason && call.status === callStatuses.RINGING) {
-            const callerParticipant = call.participants.find(p => p.role === participantRoles.CALLER);
-            const isCallerEnd = callerParticipant && callerParticipant.userId.toString() === currentUserId.toString();
-            finalReason = isCallerEnd ? 'cancelled' : 'rejected';
-        }
-
-        // Đồng bộ Socket cho các bên
-        if (shouldCloseUI) {
-            endCallSession(call.conversationId);
-            removeSharingScreen(callId);
-            clearCallTimer(callId);
-            removePendingOffer(currentUserId);
-        }
-
-        call.participants.forEach((participant) => {
-            emitCallEnd(participant.userId, {
-                callId: callId,
-                userIdWhoLeft: currentUserId,
-                shouldCloseUI: shouldCloseUI,
-                updatedCall: finalCallData,
-                reason: finalReason
-            });
-        });
-
-        return finalCallData;
-
-    } catch (error) {
-        if (session.inTransaction()) {
-            await session.abortTransaction();
-        }
-        throw error;
+        return updatedCall;
     } finally {
-        session.endSession();
+        await session.endSession();
     }
 };
 
@@ -344,15 +392,14 @@ const onAcceptCall = async ({ callId, currentUserId }) => {
         currentParticipant.joinStatus = participantStatuses.ACCEPTED;
         currentParticipant.joinedAt = new Date();
 
-        await CALL_REPOSITORY.updateOne({
-            _id: new ObjectId(callId)
-        }, {
-            $set: {
-                participants: call.participants,
-                updatedAt: new Date(),
-                status: callStatuses.ACTIVE
-            }
-        });
+        const updateResult = await CALL_REPOSITORY.updateOne(
+            { _id: new ObjectId(callId), status: callStatuses.RINGING },
+            { $set: { participants: call.participants, status: callStatuses.ACTIVE, updatedAt: new Date() } }
+        );
+
+        if (updateResult.matchedCount === 0) {
+            throw new Error("Cuộc gọi đã kết thúc hoặc không còn khả dụng.");
+        }
 
         const finalCallData = await CALL_REPOSITORY.findOne({ _id: new ObjectId(callId) });
 
@@ -448,24 +495,24 @@ const onGenerateCallAISummary = async ({ callId }) => {
         const aiSummary = await GEMINI_SERVICE.generateCallSummary(call.transcript);
 
         await session.startTransaction();
-        // Update DB in parallel using Promise.all
-        await Promise.all([
-            MESSAGE_REPOSITORY.updateOne(
-                { 'callInfo.callId': callId },
-                { $set: { 'callInfo.aiSummary': aiSummary } },
-                session
-            ),
-            CALL_REPOSITORY.updateOne(
-                { _id: new ObjectId(callId) },
-                {
-                    $set: {
-                        aiSummary: aiSummary,
-                        updatedAt: new Date()
-                    }
-                },
-                session
-            )
-        ]);
+        // khong dùng promise vì mongo khong hỗ trợ run song song session
+        await MESSAGE_REPOSITORY.updateOne(
+            { 'callInfo.callId': callId },
+            { $set: { 'callInfo.aiSummary': aiSummary } },
+            session
+        )
+
+        await CALL_REPOSITORY.updateOne(
+            { _id: new ObjectId(callId) },
+            {
+                $set: {
+                    aiSummary: aiSummary,
+                    updatedAt: new Date()
+                }
+            },
+            session
+        )
+
         await session.commitTransaction();
         return aiSummary;
 
@@ -577,9 +624,22 @@ const onQueryChat = async ({ question, userId }) => {
                 .replace(/([^\n])\s*-\s+\*\*/g, '$1\n- **');
         }
 
+        CHATBOT_LOG_REPOSITORY.createOne({
+            userId: String(userId),
+            question: String(question),
+            status: "success",
+        }).catch((err) => console.error("Log chatbot query failed:", err));
+
         return outputText || "No response received from AI.";
 
     } catch (error) {
+        if (question && userId) {
+            CHATBOT_LOG_REPOSITORY.createOne({
+                userId: String(userId),
+                question: String(question),
+                status: "failed",
+            }).catch((err) => console.error("Log failed chatbot query failed:", err));
+        }
         console.error("Lỗi trong onQueryChat Service:", error?.response?.data || error.message);
         throw error;
     }

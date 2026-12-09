@@ -722,6 +722,11 @@ const onGetAllAttachedFiles = async (currentUserId, page = 1, limit = 5) => {
     const limitNum = Math.max(1, parseInt(limit) || 5);
     const skip = (pageNum - 1) * limitNum;
 
+    console.log('page: ', pageNum);
+    console.log('limit: ', limitNum);
+    console.log('skip: ', skip);
+
+
     const result = await GET_DB().collection(COLLECTION_NAME).aggregate([
       {
         $match: {
@@ -731,7 +736,7 @@ const onGetAllAttachedFiles = async (currentUserId, page = 1, limit = 5) => {
         }
       },
       { $sort: { createdAt: -1 } },
-      { $unwind: "$attachments" },
+      { $unwind: "$attachments" }, // tách array này thành các phần tử độc lập
       { $match: { "attachments.status": "done" } },
       {
         $facet: { // dùng để chạy song song 2 luồng (data và tính count)
@@ -771,6 +776,61 @@ const onGetAllAttachedFiles = async (currentUserId, page = 1, limit = 5) => {
 };
 
 
+const countData = async ({ filters = {} } = {}) => {
+  return await GET_DB()
+    .collection(MESSAGE_MODEL.COLLECTION_MESSAGE_NAME)
+    .countDocuments(filters);
+};
+
+const aggregateVolumeByTime = async ({
+  startDate,
+  endDate,
+  granularity = "day",
+}) => {
+  const format = granularity === "hour" ? "%H:00" : "%Y-%m-%d";
+
+  return await GET_DB()
+    .collection(MESSAGE_MODEL.COLLECTION_MESSAGE_NAME)
+    .aggregate([
+      {
+        $match: {
+          createdAt: { $gte: startDate, $lte: endDate },
+        },
+      },
+      {
+        $group: {
+          _id: {
+            $dateToString: {
+              format,
+              date: "$createdAt",
+              timezone: "Asia/Ho_Chi_Minh",
+            },
+          },
+          count: { $sum: 1 },
+        },
+      },
+    ])
+    .toArray();
+};
+
+const aggregateStorageUsage = async () => {
+  return await GET_DB()
+    .collection(MESSAGE_MODEL.COLLECTION_MESSAGE_NAME)
+    .aggregate([
+      { $match: { "attachments.0": { $exists: true } } },
+      { $unwind: "$attachments" },
+      { $match: { "attachments.status": "done" } },
+      {
+        $group: {
+          _id: "$attachments.resourceType",
+          usedBytes: { $sum: { $ifNull: ["$attachments.fileSize", 0] } },
+          filesCount: { $sum: 1 },
+        },
+      },
+    ])
+    .toArray();
+};
+
 export const MESSAGE_REPOSITORY = {
   createOne,
   findByConversationId,
@@ -786,4 +846,7 @@ export const MESSAGE_REPOSITORY = {
   searchMessagesGlobal,
   updateAttachmentStatusByTempId,
   onGetAllAttachedFiles,
+  countData,
+  aggregateVolumeByTime,
+  aggregateStorageUsage,
 };

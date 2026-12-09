@@ -22,6 +22,7 @@ import profileAdminRoutes from './src/routes/admin/profileAdmin.route.js'
 import callAdminRoutes from './src/routes/admin/callAdmin.route.js'
 import ticketRoutes from './src/routes/client/ticket.route.js'
 import reportAdminRoutes from './src/routes/admin/reportAdmin.route.js'
+import dashboardAdminRoutes from './src/routes/admin/dashboardAdmin.route.js'
 import { createDatabaseIndexes } from './src/config/initIndexes.js'
 
 dotenv.config()
@@ -79,6 +80,7 @@ const SERVER = async () => {
   app.use('/api', profileAdminRoutes)
   app.use('/api', callAdminRoutes)
   app.use('/api', reportAdminRoutes)
+  app.use('/api', dashboardAdminRoutes)
 
   app.use((err, req, res, next) => {
     const statusCode = err.statusCode || 500

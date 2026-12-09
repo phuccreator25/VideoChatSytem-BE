@@ -54,24 +54,20 @@ const onUpdateContact = async ({ currentUserId, payload }) => {
 };
 
 const onRemoveContact = async ({ ownerId, friendId }) => {
+
+  if (!ownerId || !friendId) return;
+
+  const [contactOwner, contactFriend] = await Promise.all([
+    CONTACTS_REPOSITORY.findContactItem(ownerId, friendId),
+    CONTACTS_REPOSITORY.findContactItem(friendId, ownerId)
+  ]);
+
+  if (!contactFriend || !contactOwner) throw new Error("Contact Not Found");
+
   const session = client.startSession();
-
   try {
-    if (!ownerId || !friendId) return;
-
-    const contactOwner = await CONTACTS_REPOSITORY.findContactItem(
-      ownerId,
-      friendId,
-    );
-
-    const contactFriend = await CONTACTS_REPOSITORY.findContactItem(
-      friendId,
-      ownerId,
-    );
-
-    if (!contactFriend || !contactOwner) throw new Error("Contact Not Found");
-
     session.startTransaction();
+
     await CONTACTS_REPOSITORY.deleteOne(
       {
         ownerId,

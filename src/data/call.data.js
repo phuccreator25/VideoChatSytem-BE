@@ -1,6 +1,6 @@
 export const callTypes = {
-    VOICE: "voice",
-    VIDEO: "video",
+  VOICE: "voice",
+  VIDEO: "video",
 };
 
 export const callStatuses = {
@@ -19,19 +19,22 @@ export const callEndReasons = {
 };
 
 export const participantRoles = {
-    CALLER: "caller",
-    CALLEE: "callee",
+  CALLER: "caller",
+  CALLEE: "callee",
 };
 
 export const participantStatuses = {
-    PENDING: "pending",
-    ACCEPTED: "accepted",
-    REJECTED: "rejected",
-    MISSED: "missed",
+  PENDING: "pending",
+  ACCEPTED: "accepted",
+  REJECTED: "rejected",
+  MISSED: "missed",
 };
 
 export const vectorStatus = {
-    PENDING: 'pending',
-    COMPLETED: 'completed',
-    FAILED: 'failed'
+  PENDING: 'pending',
+  COMPLETED: 'completed',
+  FAILED: 'failed'
 }
+
+export const TURN_CACHE_KEY = "webrtc:turn_credentials";
+export const TURN_CACHE_TTL = 3600; //1h

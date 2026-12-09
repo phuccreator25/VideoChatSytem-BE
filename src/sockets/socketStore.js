@@ -51,10 +51,12 @@ export function addUserSocket(userId, sessionId, socket) {
 
   userSocketMap[userId][sessionId][socket.id] = socket;
 
-  // TỰ ĐỘNG PHÁT LẠI CUỘC GỌI ĐANG CHỜ (PENDING OFFER) KHI USER VỪA ONLINE LẠI
+  // TỰ ĐỘNG PHÁT LẠI CUỘC GỌI ĐANG CHỜ (PENDING OFFER) KHI USER (Callee) VỪA ONLINE LẠI 
+  // MÀ CALL VẪN CÒN TIMER
   const pendingOffer = pendingOfferMap.get(String(userId));
   if (pendingOffer) {
     pendingOfferMap.delete(String(userId));
+
     CALL_REPOSITORY.findOne({ _id: new ObjectId(pendingOffer.callId) }).then((call) => {
       if (call && call.status === callStatuses.RINGING) {
         clearCallTimer(pendingOffer.callId);

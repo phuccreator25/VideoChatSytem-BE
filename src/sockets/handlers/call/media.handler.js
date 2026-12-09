@@ -21,6 +21,10 @@ export const handleCallToggleMedia = async (io, socket, data) => {
                 return;
             }
             setSharingScreen(callId, currentUserId);
+            CALL_REPOSITORY.updateOne(
+                { _id: new ObjectId(callId) },
+                { $set: { hasScreenShare: true, updatedAt: new Date() } }
+            ).catch((err) => console.error("Update hasScreenShare failed:", err));
         } else if (mediaType === "screen" && !enabled) {
             removeSharingScreen(callId);
         }
@@ -31,11 +35,11 @@ export const handleCallToggleMedia = async (io, socket, data) => {
 
         if (!call) return;
 
-        const otherUserId = call.participants.find((p) => p.userId !== currentUserId);
+        const otherUserId = call.participants.find((p) => String(p.userId) !== String(currentUserId));
         if (!otherUserId) return;
 
         // Phát sự kiện toggle-media hợp nhất tới các participant còn lại
-        emitCallToggleMedia(otherUserId.userId, {
+        emitCallToggleMedia(String(otherUserId.userId), {
             callId,
             userIdWhoToggled: currentUserId,
             mediaType,

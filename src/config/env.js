@@ -39,6 +39,8 @@ const env = {
   S3_SECRET_ACCESS_KEY: process.env.S3_SECRET_ACCESS_KEY,
   S3_REGION: process.env.S3_REGION,
   S3_BUCKET: process.env.S3_BUCKET_NAME,
+
+  METERED_API_KEY: process.env.METERED_API_KEY
 }
 
 export default env

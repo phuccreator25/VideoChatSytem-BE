@@ -7,10 +7,11 @@ import { DEVICE_SESSION_MODEL } from "../models/deviceSession.model.js";
 
 const createOne = async (payload, session = null) => {
   const dataValid = await CONTACT_MODEL.validateData(payload);
+  const options = session ? { session } : undefined;
 
   return await GET_DB()
     .collection(CONTACT_MODEL.COLLECTION_CONTACT_NAME)
-    .insertOne(dataValid, { session });
+    .insertOne(dataValid, options);
 };
 
 const findByUserId = async (ownerId) => {
@@ -21,12 +22,13 @@ const findByUserId = async (ownerId) => {
 };
 
 const findContactItem = async (ownerId, targetUserId, session = null) => {
+  const options = session ? { session } : undefined;
   return await GET_DB()
     .collection(CONTACT_MODEL.COLLECTION_CONTACT_NAME)
     .findOne({
       ownerId,
       contactUserId: targetUserId,
-    }, { session });
+    }, options);
 };
 
 
@@ -157,12 +159,13 @@ const updateOne = async ({ filter, data }) => {
 };
 
 const deleteOne = async ({ ownerId, contactUserId }, session = null) => {
+  const options = session ? { session } : undefined;
   return await GET_DB()
     .collection(CONTACT_MODEL.COLLECTION_CONTACT_NAME)
     .deleteOne({
       ownerId,
       contactUserId,
-    }, session);
+    }, options);
 };
 
 const findContactDetails = async (ownerId, targetUserId) => {
