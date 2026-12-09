@@ -107,30 +107,30 @@ jobs:
           cache-from: type=gha
           
       # --- 9. TRIỂN KHAI (DEPLOY) LÊN AMAZON ECS ---
-      - name: Deploy to Amazon ECS Service
-        if: github.event_name != 'pull_request'
-        run: |
-          # 1. Tải task definition hiện tại trên ECS
-          aws ecs describe-task-definition --task-definition ${{ secrets.ECS_TASK_DEFINITION_NAME }} --query taskDefinition > task-def.json
+      # - name: Deploy to Amazon ECS Service
+      #   if: github.event_name != 'pull_request'
+      #   run: |
+      #     # 1. Tải task definition hiện tại trên ECS
+      #     aws ecs describe-task-definition --task-definition ${{ secrets.ECS_TASK_DEFINITION_NAME }} --query taskDefinition > task-def.json
 
-          # 2. Xử lý file JSON để loại bỏ các metadata không cần thiết khi update (như taskDefinitionArn, revision, status, v.v.)
-          jq '. | del(.taskDefinitionArn, .revision, .status, .requiresAttributes, .compatibilities, .registeredAt, .registeredBy)' task-def.json > updated-task-def.json
+      #     # 2. Xử lý file JSON để loại bỏ các metadata không cần thiết khi update (như taskDefinitionArn, revision, status, v.v.)
+      #     jq '. | del(.taskDefinitionArn, .revision, .status, .requiresAttributes, .compatibilities, .registeredAt, .registeredBy)' task-def.json > updated-task-def.json
 
-          # 3. Cập nhật image mới vào container định nghĩa trong task definition (thay thế "videochat-be" bằng tên container trong ECS của bạn)
-          # Lưu ý: Đảm bảo tên container khớp với tên container cấu hình trong ECS Task Definition
-          NEW_IMAGE="${{ steps.login-ecr.outputs.registry }}/${{ secrets.AWS_ECR_REPOSITORY_NAME }}:v${{ steps.semver.outputs.version }}"
+      #     # 3. Cập nhật image mới vào container định nghĩa trong task definition (thay thế "videochat-be" bằng tên container trong ECS của bạn)
+      #     # Lưu ý: Đảm bảo tên container khớp với tên container cấu hình trong ECS Task Definition
+      #     NEW_IMAGE="${{ steps.login-ecr.outputs.registry }}/${{ secrets.AWS_ECR_REPOSITORY_NAME }}:v${{ steps.semver.outputs.version }}"
           
-          jq --arg IMAGE "$NEW_IMAGE" '.containerDefinitions[0].image = $IMAGE' updated-task-def.json > final-task-def.json
+      #     jq --arg IMAGE "$NEW_IMAGE" '.containerDefinitions[0].image = $IMAGE' updated-task-def.json > final-task-def.json
 
-          # 4. Đăng ký Task Definition mới
-          NEW_TASK_DEF_ARN=$(aws ecs register-task-definition --cli-input-json file://final-task-def.json --query 'taskDefinition.taskDefinitionArn' --output text)
+      #     # 4. Đăng ký Task Definition mới
+      #     NEW_TASK_DEF_ARN=$(aws ecs register-task-definition --cli-input-json file://final-task-def.json --query 'taskDefinition.taskDefinitionArn' --output text)
 
-          # 5. Cập nhật ECS Service để sử dụng Task Definition mới và ép rollout (force-new-deployment)
-          aws ecs update-service \
-            --cluster ${{ secrets.ECS_CLUSTER_NAME }} \
-            --service ${{ secrets.ECS_SERVICE_NAME }} \
-            --task-definition "$NEW_TASK_DEF_ARN" \
-            --force-new-deployment
+      #     # 5. Cập nhật ECS Service để sử dụng Task Definition mới và ép rollout (force-new-deployment)
+      #     aws ecs update-service \
+      #       --cluster ${{ secrets.ECS_CLUSTER_NAME }} \
+      #       --service ${{ secrets.ECS_SERVICE_NAME }} \
+      #       --task-definition "$NEW_TASK_DEF_ARN" \
+      #       --force-new-deployment
 
       # --- 10. BẤM GIT TAG CHO CODE APP ---
       - name: Create Git Tag on App Repo
