@@ -716,6 +716,39 @@ const updateAttachmentStatusByTempId = async ({ messageId, tempAttachmentId, sta
   }
 };
 
+const bulkUpdateAttachmentStatuses = async ({ messageId, updates = [] }) => {
+  if (!messageId || updates.length === 0) return null;
+
+  const messageObjectId = new ObjectId(messageId);
+  const operations = updates.map(({ tempAttachmentId, status, fileUrl }) => ({
+    updateOne: {
+      filter: {
+        _id: messageObjectId,
+        "attachments.tempAttachmentId": tempAttachmentId,
+      },
+      update: {
+        $set: {
+          "attachments.$.status": status,
+          "attachments.$.fileUrl": fileUrl,
+        },
+      },
+    },
+  }));
+
+  try {
+    return await GET_DB()
+      .collection(COLLECTION_NAME)
+      .bulkWrite(operations, { ordered: false });
+  } catch (error) {
+    // Nếu là lỗi bulkWrite, các lệnh hợp lệ khác vẫn đã được ghi xuống DB
+    if (error.name === 'MongoBulkWriteError') {
+      console.error('Một số attachment cập nhật thất bại:', error.writeErrors);
+      return error.result; // Trả về kết quả của các lệnh đã thành công
+    }
+    throw error;
+  }
+};
+
 const onGetAllAttachedFiles = async (currentUserId, page = 1, limit = 5) => {
   try {
     const pageNum = Math.max(1, parseInt(page) || 1);
@@ -845,6 +878,7 @@ export const MESSAGE_REPOSITORY = {
   onGetShareLinks,
   searchMessagesGlobal,
   updateAttachmentStatusByTempId,
+  bulkUpdateAttachmentStatuses,
   onGetAllAttachedFiles,
   countData,
   aggregateVolumeByTime,
