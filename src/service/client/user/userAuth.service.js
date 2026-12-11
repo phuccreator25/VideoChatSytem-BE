@@ -11,6 +11,7 @@ import { handleDeviceSession } from "../../../helper/deviceSession.js";
 import { client } from "../../../config/database.js";
 import { role } from "../../../data/user.data.js";
 import { REDIS } from "../../../cache/redis.js";
+import { sendMailQueue } from "../../../queues/uploadFileQueue.js";
 
 export const onRegister = async (payload) => {
   try {
@@ -53,7 +54,7 @@ export const onRegister = async (payload) => {
         },
       );
 
-      await sendMail({
+      await sendMailQueue.add("send-mail-queue", {
         to: existingUser.email,
         title: "Account Activation",
         view: "src/views/Mail/Register.viewMail.ejs",
@@ -78,7 +79,7 @@ export const onRegister = async (payload) => {
     const dataCreated = await USER_REPOSITORY.createOne(userData);
     const data = await USER_REPOSITORY.findById(dataCreated.insertedId);
 
-    await sendMail({
+    await sendMailQueue.add("send-mail-queue", {
       to: data.email,
       title: "Account Activation",
       view: "src/views/Mail/Register.viewMail.ejs",
@@ -254,7 +255,7 @@ export const onForgotPassword = async (payload) => {
       },
     );
 
-    await sendMail({
+    await sendMailQueue.add("send-mail-queue", {
       to: payload.email,
       title: "Password Reset Request",
       view: "src/views/Mail/RessetPassword.ejs",
@@ -295,7 +296,7 @@ export const onResetPassword = async (payload) => {
     session.startTransaction()
     const data = await USER_REPOSITORY.updateById(
       isAccount._id,
-      dataUpdate,
+      { $set: dataUpdate },
       { session }
     );
 

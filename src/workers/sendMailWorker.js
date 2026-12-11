@@ -8,6 +8,8 @@ export const sendMailWorker = new Worker(
     const { to, title, view, data } = job.data;
 
     try {
+      console.log('ok vo ');
+
       await sendMail({ to, title, view, data });
     } catch (error) {
       console.error("Error processing send message in worker:", error);
