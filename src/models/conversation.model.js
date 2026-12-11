@@ -1,4 +1,5 @@
 import Joi from "joi";
+import { backgroundTypes, MAX_UPLOADED_BACKGROUNDS } from "../data/background.data.js";
 
 const COLLECTION_CONVERSATION_NAME = "conversations";
 
@@ -28,6 +29,23 @@ const pinnedMessageSchema = Joi.object({
     .default(() => new Date()),
 });
 
+const backgroundSchema = Joi.object({
+  type: Joi.string()
+    .valid(...Object.values(backgroundTypes))
+    .required(),
+  backgroundId: objectIdSchema.allow(null).default(null),
+  value: Joi.string().trim().min(1).max(1000).required(),
+  updatedBy: objectIdSchema.allow(null).default(null),
+  updatedAt: Joi.date().default(() => new Date()),
+});
+
+const uploadedBackgroundSchema = Joi.object({
+  id: Joi.string().trim().required(),
+  url: Joi.string().trim().min(1).max(1000).required(),
+  uploadedBy: objectIdSchema.required(),
+  uploadedAt: Joi.date().default(() => new Date()),
+});
+
 const COLLECTION_CONVERSATION_SCHEMA = Joi.object({
   name: Joi.string().trim().allow(null, "").default(null),
 
@@ -51,9 +69,16 @@ const COLLECTION_CONVERSATION_SCHEMA = Joi.object({
   status: Joi.string()
     .valid(...Object.values(conversationStatus))
     .default(conversationStatus.ACTIVE),
-  
+
   deletedBy: Joi.array()
     .items(Joi.string().trim())
+    .default([]),
+
+  background: backgroundSchema.allow(null).default(null),
+
+  uploadedBackgrounds: Joi.array()
+    .items(uploadedBackgroundSchema)
+    .max(MAX_UPLOADED_BACKGROUNDS)
     .default([]),
 
   createdAt: Joi.date().default(() => new Date()),

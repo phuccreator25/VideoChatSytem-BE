@@ -114,6 +114,12 @@ export const createDatabaseIndexes = async () => {
         { key: { targetUserId: 1 } },
       ],
     },
+    {
+      collection: 'chat_backgrounds',
+      indexes: [
+        { key: { isActive: 1, type: 1, createdAt: -1 } },
+      ],
+    },
   ];
 
   for (const { collection, indexes } of indexDefinitions) {

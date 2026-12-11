@@ -35,3 +35,7 @@ export const emitRevokeMessage = (receiverId, payload) => {
 export const emitUpdateLinkPreview = (receiverId, payload) => {
   emitToUser(receiverId, "messages:updateLinkPreview", payload);
 };
+
+export const emitConversationBackgroundUpdated = (receiverId, payload) => {
+  emitToUser(receiverId, "conversation:background-updated", payload);
+};

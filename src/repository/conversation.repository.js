@@ -670,11 +670,41 @@ const deletePinMessage = async (
     );
 };
 
+const findMany = async (filter = {}, options = {}) => {
+  let cursor = GET_DB().collection(COLLECTION_NAME).find(filter);
+  if (options.projection) {
+    cursor = cursor.project(options.projection);
+  }
+  return await cursor.toArray();
+};
+
+const countDocuments = async (filter = {}) => {
+  return GET_DB().collection(COLLECTION_NAME).countDocuments(filter);
+};
+
+const updateMany = async (filter = {}, updatedData = {}, session = null) => {
+  return GET_DB()
+    .collection(COLLECTION_NAME)
+    .updateMany(
+      filter,
+      {
+        $set: {
+          ...updatedData,
+          updatedAt: new Date(),
+        },
+      },
+      session ? { session } : undefined,
+    );
+};
+
 export const CONVERSATION_REPOSITORY = {
   createOne,
   findOne,
+  findMany,
+  countDocuments,
   findConversationBetweenUser,
   updateOne,
+  updateMany,
   findListByUserId,
   findManyPinMessages,
   deletePinMessage,

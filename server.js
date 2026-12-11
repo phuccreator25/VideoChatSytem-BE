@@ -16,6 +16,7 @@ import { USER_REPOSITORY } from './src/repository/user.repository.js'
 import callRouter from './src/routes/client/call.route.js'
 import env from './src/config/env.js'
 import uploadRouter from './src/routes/client/upload.route.js'
+import backgroundRouter from './src/routes/client/background.route.js'
 import userAdminRoutes from './src/routes/admin/userAdmin.route.js'
 import adminAuthRoutes from './src/routes/admin/adminAuth.route.js'
 import profileAdminRoutes from './src/routes/admin/profileAdmin.route.js'
@@ -23,6 +24,7 @@ import callAdminRoutes from './src/routes/admin/callAdmin.route.js'
 import ticketRoutes from './src/routes/client/ticket.route.js'
 import reportAdminRoutes from './src/routes/admin/reportAdmin.route.js'
 import dashboardAdminRoutes from './src/routes/admin/dashboardAdmin.route.js'
+import backgroundAdminRoutes from './src/routes/admin/backgroundAdmin.route.js'
 import { createDatabaseIndexes } from './src/config/initIndexes.js'
 
 dotenv.config()
@@ -58,7 +60,7 @@ const SERVER = async () => {
   app.use(cookieParser());
 
   app.use(arjectProtection);
-  
+
   //check health of server
   app.get('/health', (req, res) => {
     res.status(200).send('OK');
@@ -72,6 +74,7 @@ const SERVER = async () => {
   app.use('/api', chatRouter)
   app.use('/api', callRouter)
   app.use('/api', uploadRouter)
+  app.use('/api', backgroundRouter)
   app.use('/api', ticketRoutes)
 
   //admin routes
@@ -81,6 +84,7 @@ const SERVER = async () => {
   app.use('/api', callAdminRoutes)
   app.use('/api', reportAdminRoutes)
   app.use('/api', dashboardAdminRoutes)
+  app.use('/api', backgroundAdminRoutes)
 
   app.use((err, req, res, next) => {
     const statusCode = err.statusCode || 500
@@ -100,6 +104,7 @@ const SERVER = async () => {
     await import('./src/workers/getLinkPeviewWorker.js')
     await import('./src/workers/sendMessageWorker.js')
     await import('./src/workers/speedToTextWorker.js')
+    await import('./src/workers/sendMailWorker.js')
     console.log('Worker run successfully')
   } catch (error) {
     console.error('Failed worker:', error)

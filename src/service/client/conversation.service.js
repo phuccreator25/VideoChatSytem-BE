@@ -144,7 +144,9 @@ const onGetConversationById = async ({ conversationId, currentUserId }) => { // 
         isBlockedMe: block.isBlockedMe,
       },
       pinMessages,
-      targetLanguage
+      targetLanguage,
+      background: conversation.background || null,
+      uploadedBackgrounds: conversation.uploadedBackgrounds || [],
     },
     user: {
       userId: userData._id,
