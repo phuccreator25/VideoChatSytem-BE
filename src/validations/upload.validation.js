@@ -33,11 +33,15 @@ const ALLOWED_MESSAGE_MIMES = [
 
 export const MAX_MESSAGE_FILE_SIZE = 1 * 1024 * 1024 * 1024; // 1 GB
 export const MAX_AVATAR_FILE_SIZE = 5 * 1024 * 1024; // 5 MB
+export const MAX_BACKGROUND_FILE_SIZE = 7 * 1024 * 1024; // 7 MB
 export const MAX_MESSAGE_FILE_COUNT = 20;
 
 export const validateFileCount = (fileList = [], type = "message") => {
   if (type === "message" && fileList.length > MAX_MESSAGE_FILE_COUNT) {
     throw new Error(`Maximum allowed files to upload is ${MAX_MESSAGE_FILE_COUNT} per request`);
+  }
+  if (type === "background" && fileList.length !== 1) {
+    throw new Error("You can only upload 1 background image at a time");
   }
 };
 
@@ -55,16 +59,23 @@ export const validateUploadFile = (file, type) => {
   }
 
   if (fileSize > 0) {
-    const maxAllowedSize = type === "avatar" ? MAX_AVATAR_FILE_SIZE : MAX_MESSAGE_FILE_SIZE;
+    const maxAllowedSize =
+      type === "background"
+        ? MAX_BACKGROUND_FILE_SIZE
+        : type === "avatar"
+        ? MAX_AVATAR_FILE_SIZE
+        : MAX_MESSAGE_FILE_SIZE;
     if (fileSize > maxAllowedSize) {
-      const limitText = type === "avatar" ? "5MB" : "1GB";
+      const limitText =
+        type === "background" ? "7MB" : type === "avatar" ? "5MB" : "1GB";
       throw new Error(`File size of "${fileName}" exceeds the allowed limit (${limitText})`);
     }
   }
 
-  if (type === "avatar") {
+  if (type === "avatar" || type === "background") {
     if (!ALLOWED_AVATAR_EXTS.test(fileName) || (mimeType && !ALLOWED_AVATAR_MIMES.includes(mimeType))) {
-      throw new Error("Avatar must be an image format (JPG, PNG, WEBP, GIF, SVG)");
+      const label = type === "background" ? "Background" : "Avatar";
+      throw new Error(`${label} must be an image format (JPG, PNG, WEBP, GIF, SVG)`);
     }
   }
 

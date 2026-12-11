@@ -1,4 +1,4 @@
-import { S3Client, PutObjectCommand, CreateMultipartUploadCommand, CompleteMultipartUploadCommand, AbortMultipartUploadCommand, UploadPartCommand, CopyObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
+import { S3Client, PutObjectCommand, CreateMultipartUploadCommand, CompleteMultipartUploadCommand, AbortMultipartUploadCommand, UploadPartCommand, CopyObjectCommand, DeleteObjectsCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import env from "../config/env.js";
 
@@ -14,13 +14,37 @@ const s3Client = new S3Client({
   },
 });
 
+const buildS3Key = ({
+  folder = "",
+  userId = "",
+  tempAttachmentId = "",
+  filename = "",
+  uploadSessionId = null,
+} = {}) => {
+  if (folder.startsWith("backgrounds")) {
+    const prefix = tempAttachmentId || Date.now();
+    return `${folder}/${prefix}_${filename}`;
+  }
+
+  if (tempAttachmentId) {
+    return `${folder}/${tempAttachmentId}_${filename}`;
+  }
+
+  if (uploadSessionId) {
+    return `${folder}/${uploadSessionId}/${filename}`;
+  }
+
+  return `${folder}/${userId}`;
+};
+
+const onGetUrlByKey = (s3Key = "") => {
+  if (!s3Key) return null;
+  const encodedKey = s3Key.split("/").map(encodeURIComponent).join("/");
+  return `https://${env.S3_BUCKET}.s3.${env.S3_REGION}.amazonaws.com/${encodedKey}`;
+};
+
 const onGeneratePresignURL = async ({ folder = "", userId = "", tempAttachmentId = "", filename = "", mimeType = "", uploadSessionId = null } = {}) => {
-  //THEEM XUWR LYS CHO REPORT, HIEN TAI NO CHI UPLOAD THEO USERID -> CHI 1 FILE LEN
-  const s3Key = tempAttachmentId 
-  ? `${folder}/${tempAttachmentId}_${filename}` 
-  : uploadSessionId
-    ? `${folder}/${uploadSessionId}/${filename}`
-    : `${folder}/${userId}`;
+  const s3Key = buildS3Key({ folder, userId, tempAttachmentId, filename, uploadSessionId });
 
   const command = new PutObjectCommand({
     Bucket: BUCKET_NAME,
@@ -32,14 +56,12 @@ const onGeneratePresignURL = async ({ folder = "", userId = "", tempAttachmentId
     expiresIn: signedUrlExpireSeconds,
   });
 
-  return { url, fileName: s3Key, s3Key };
+  return { url, fileName: s3Key, s3Key, publicUrl: onGetUrlByKey(s3Key) };
 };
 
 const onGenerateMultiPartUploadURL = async ({ folder = "", userId = "", tempAttachmentId = "", filename = "", mimeType = "" } = {}) => {
-  const s3Key = tempAttachmentId 
-  ? `${folder}/${tempAttachmentId}_${filename}` 
-  : `${folder}/${userId}`;
-  
+  const s3Key = buildS3Key({ folder, userId, tempAttachmentId, filename });
+
   const command = new CreateMultipartUploadCommand({
     Bucket: BUCKET_NAME,
     Key: s3Key,
@@ -47,7 +69,7 @@ const onGenerateMultiPartUploadURL = async ({ folder = "", userId = "", tempAtta
   });
 
   const res = await s3Client.send(command);
-  
+
   return { uploadId: res.UploadId, s3Key };
 };
 
@@ -66,25 +88,25 @@ const onGeneratePartPresignedURL = async ({ s3Key, uploadId, partNumber }) => {
   return { url, presignedUrl: url };
 };
 
-const onGetURL = async (type, userId = "", tempAttachmentId = "", filename = "", uploadSessionId = null) => {
+const onGetURL = (type, userId = "", tempAttachmentId = "", filename = "", uploadSessionId = null, conversationId = null) => {
   if (type === "avatar" && !userId) return null;
   if (type !== "avatar" && !filename) return null;
   if (type === "reports" && !uploadSessionId) return null;
 
-  const folder = type === "avatar" ? "avatars" : uploadSessionId ? "reports" : "messageFiles";
-  
-  const s3Key = tempAttachmentId 
-    ? `${folder}/${tempAttachmentId}_${filename}` 
-    : uploadSessionId
-      ? `${folder}/${uploadSessionId}/${filename}`
-      : `${folder}/${userId}`;
+  const folder =
+    type === "avatar"
+      ? "avatars"
+      : type === "background"
+        ? (conversationId ? `backgrounds/conversation/${conversationId}` : "backgrounds/admin")
+        : uploadSessionId
+          ? "reports"
+          : "messageFiles";
 
-  const encodedKey = s3Key.split('/').map(encodeURIComponent).join('/');
-  
-  const baseUrl = `https://${env.S3_BUCKET}.s3.${env.S3_REGION}.amazonaws.com/${encodedKey}`;
+  const s3Key = buildS3Key({ folder, userId, tempAttachmentId, filename, uploadSessionId });
+  const baseUrl = onGetUrlByKey(s3Key);
   // Thêm date vào để tránh việc cache data image cũ của user 
   // bởi vì fileName dùng cố định userId nên sẽ không thay đổi khi update avatar
-  return type === "avatar" ? `${baseUrl}?v=${Date.now()}` : baseUrl; 
+  return type === "avatar" ? `${baseUrl}?v=${Date.now()}` : baseUrl;
 };
 
 const onCompleteMultipart = async ({ uploadId, s3Key, parts }) => {
@@ -110,10 +132,9 @@ const onCompleteMultipart = async ({ uploadId, s3Key, parts }) => {
 const onMoveFile = async ({ tempKeys = [], ticketId = '' }) => {
   if (!tempKeys.length || !ticketId) return [];
 
-  return await Promise.all(
+  const permanentKeys = await Promise.all(
     tempKeys.map(async (tempKey) => {
       const originalFileName = decodeURIComponent(tempKey.split('/').pop());
-      
       const permanentKey = `reports/${ticketId}/${originalFileName}`;
 
       await s3Client.send(
@@ -124,16 +145,24 @@ const onMoveFile = async ({ tempKeys = [], ticketId = '' }) => {
         })
       );
 
-      await s3Client.send(
-        new DeleteObjectCommand({
-          Bucket: BUCKET_NAME,
-          Key: tempKey,
-        })
-      );
-
       return permanentKey;
     })
   );
+
+  // Dọn file tạm trên S3 bằng 1 batch request sau khi đã copy xong toàn bộ
+  s3Client
+    .send(
+      new DeleteObjectsCommand({
+        Bucket: BUCKET_NAME,
+        Delete: {
+          Objects: tempKeys.map((Key) => ({ Key })),
+          Quiet: true,
+        },
+      })
+    )
+    .catch((err) => console.error("Cleanup temp S3 objects failed:", err));
+
+  return permanentKeys;
 };
 
 const onDeleteFile = async ({ ticketId = '', evidenceAttachments = [] }) => {
@@ -157,12 +186,54 @@ const onDeleteFile = async ({ ticketId = '', evidenceAttachments = [] }) => {
   return keysToDelete.map((item) => item.Key);
 };
 
-export const UPLOAD_S3 = { 
-  onGeneratePresignURL, 
-  onGenerateMultiPartUploadURL, 
-  onGeneratePartPresignedURL, 
-  onGetURL, 
-  onCompleteMultipart, 
+//Delete cho Background
+const extractS3KeyFromUrl = (fileUrl = "") => {
+  if (!fileUrl || typeof fileUrl !== "string") return null;
+  try {
+    const parsed = new URL(fileUrl);
+    const expectedHost = `${env.S3_BUCKET}.s3.${env.S3_REGION}.amazonaws.com`;
+    if (parsed.hostname !== expectedHost) return null;
+    const rawKey = parsed.pathname.replace(/^\/+/, "");
+    return rawKey
+      .split("/")
+      .map((segment) => decodeURIComponent(segment))
+      .join("/");
+  } catch {
+    return null;
+  }
+};
+
+const onDeleteByUrls = async (urls = [], allowedPrefix = "") => {
+  if (!Array.isArray(urls) || urls.length === 0) return [];
+
+  const keysToDelete = urls
+    .map((url) => extractS3KeyFromUrl(url))
+    .filter((key) => Boolean(key) && (!allowedPrefix || key.startsWith(allowedPrefix)))
+    .map((Key) => ({ Key }));
+
+  if (keysToDelete.length === 0) return [];
+
+  await s3Client.send(
+    new DeleteObjectsCommand({
+      Bucket: BUCKET_NAME,
+      Delete: {
+        Objects: keysToDelete,
+        Quiet: true,
+      },
+    })
+  );
+
+  return keysToDelete.map((item) => item.Key);
+};
+
+export const UPLOAD_S3 = {
+  onGeneratePresignURL,
+  onGenerateMultiPartUploadURL,
+  onGeneratePartPresignedURL,
+  onGetURL,
+  onGetUrlByKey,
+  onCompleteMultipart,
   onMoveFile,
-  onDeleteFile
+  onDeleteFile,
+  onDeleteByUrls
 };

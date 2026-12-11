@@ -7,17 +7,47 @@ import { emitNewMessages } from "../../sockets/emitters/messages.emitter.js";
 import { validateUploadFile, validateFileCount } from "../../validations/upload.validation.js";
 import { isUserOnline } from "../../sockets/socketStore.js";
 import { CHUNK_SIZE } from "../../data/upload.data.js";
+import { CONVERSATION_REPOSITORY } from "../../repository/conversation.repository.js";
 
-const onPresignURL = async ({ files, type = "message", userId = null }) => {
-  if (type !== "message" && type !== "avatar" && type !== "reports") {
+const FOLDER_BY_TYPE = {
+  message: "messageFiles",
+  avatar: "avatars",
+  reports: "tempReports",
+  background: "backgrounds",
+};
+
+const resolveUploadFolder = (type, conversationId = null) => {
+  if (type === "background") {
+    return conversationId
+      ? `backgrounds/conversation/${conversationId}`
+      : "backgrounds/admin";
+  }
+
+  return FOLDER_BY_TYPE[type];
+};
+
+const onPresignURL = async ({ files, type = "message", userId = null, conversationId = null }) => {
+  if (!FOLDER_BY_TYPE[type]) {
     throw new Error("Invalid upload type");
   }
+
+  const targetFolder = resolveUploadFolder(type, conversationId);
 
   const fileList = Array.isArray(files)
     ? files
     : (files && typeof files === "object" ? [files] : []);
 
   validateFileCount(fileList, type);
+
+  if (type === "background" && conversationId && ObjectId.isValid(conversationId)) {
+    const conversation = await CONVERSATION_REPOSITORY.findOne({
+      _id: new ObjectId(conversationId),
+      status: "active",
+    });
+    if (conversation && (conversation.uploadedBackgrounds || []).length >= 3) {
+      throw new Error("Maximum 3 uploaded backgrounds allowed per conversation. Please delete one first.");
+    }
+  }
 
   let uploadSessionId = null;
   if (type === 'reports') {
@@ -31,9 +61,9 @@ const onPresignURL = async ({ files, type = "message", userId = null }) => {
       const tempId = file.tempAttachmentId;
       const size = Number(file.fileSize || 0);
 
-      if (size < CHUNK_SIZE) {
+      if (size < CHUNK_SIZE || type === "background") {
         const result = await UPLOAD_S3.onGeneratePresignURL({
-          folder: type === "message" ? "messageFiles" : type === 'avatar' ? "avatars" : "tempReports",
+          folder: targetFolder,
           userId,
           tempAttachmentId: tempId,
           filename: file.fileName,
@@ -45,6 +75,7 @@ const onPresignURL = async ({ files, type = "message", userId = null }) => {
           uploadType: "single",
           tempAttachmentId: tempId,
           s3Key: result.s3Key || result.fileName,
+          publicUrl: result.publicUrl,
           originalFileName: file.fileName,
           mimeType: file.mimeType,
           presignedUrl: result.url,
@@ -53,7 +84,7 @@ const onPresignURL = async ({ files, type = "message", userId = null }) => {
       }
 
       const multiResult = await UPLOAD_S3.onGenerateMultiPartUploadURL({
-        folder: type === "message" ? "messageFiles" : "avatars",
+        folder: targetFolder,
         userId,
         tempAttachmentId: tempId,
         filename: file.fileName,
@@ -62,19 +93,20 @@ const onPresignURL = async ({ files, type = "message", userId = null }) => {
 
       const totalParts = Math.ceil(size / CHUNK_SIZE);
 
-      const parts = [];
-        for (let i = 1; i <= totalParts; i++) {
-          const partNumber = i;
+      const parts = await Promise.all(
+        Array.from({ length: totalParts }, async (_, index) => {
+          const partNumber = index + 1;
           const result = await UPLOAD_S3.onGeneratePartPresignedURL({
             s3Key: multiResult.s3Key,
             uploadId: multiResult.uploadId,
             partNumber,
           });
-          parts.push({
+          return {
             partNumber,
             presignedUrl: result.url || result.presignedUrl,
-          });
-        }
+          };
+        })
+      );
 
       return {
         uploadType: "multipart",
@@ -109,34 +141,36 @@ const onUpdateStatus = async ({
       throw new Error("Message not found.");
     }
 
-    const currentMsgAttachments = currentMsg.attachments;
+    const currentMsgAttachments = currentMsg.attachments || [];
 
-    if (successAttachmentIds.length > 0) {
-      await Promise.all(
-        successAttachmentIds.map(async (tempAttachmentId) => {
-          const att = currentMsgAttachments.find(a => a.tempAttachmentId === tempAttachmentId);
-          return MESSAGE_REPOSITORY.updateAttachmentStatusByTempId({
-            messageId,
-            tempAttachmentId,
-            status: "done",
-            fileUrl: await UPLOAD_S3.onGetURL("message", null, att?.tempAttachmentId, att?.fileName)
-          });
-        })
-      );
-    }
+    const attachmentUpdates = [
+      ...successAttachmentIds.map((tempAttachmentId) => {
+        const att = currentMsgAttachments.find(
+          (a) => a.tempAttachmentId === tempAttachmentId
+        );
+        return {
+          tempAttachmentId,
+          status: "done",
+          fileUrl: UPLOAD_S3.onGetURL(
+            "message",
+            null,
+            att?.tempAttachmentId,
+            att?.fileName
+          ),
+        };
+      }),
+      ...failedAttachmentIds.map((tempAttachmentId) => ({
+        tempAttachmentId,
+        status: "failed",
+        fileUrl: null,
+      })),
+    ];
 
-    if (failedAttachmentIds.length > 0) {
-      await Promise.all(
-        failedAttachmentIds.map(async (tempAttachmentId) => {
-          const att = currentMsgAttachments.find(a => a.tempAttachmentId === tempAttachmentId);
-          return MESSAGE_REPOSITORY.updateAttachmentStatusByTempId({
-            messageId,
-            tempAttachmentId,
-            status: "failed",
-            fileUrl: null,
-          });
-        })
-      );
+    if (attachmentUpdates.length > 0) {
+      await MESSAGE_REPOSITORY.bulkUpdateAttachmentStatuses({
+        messageId,
+        updates: attachmentUpdates,
+      });
     }
 
     const updatedMessage = await MESSAGE_REPOSITORY.findMessageAfterSend(
@@ -144,7 +178,7 @@ const onUpdateStatus = async ({
       null,
       currentMsg.senderId
     );
-    
+
     if (!updatedMessage) return null;
 
     if (tempMessageId) {
