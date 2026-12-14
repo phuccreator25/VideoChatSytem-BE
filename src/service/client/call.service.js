@@ -321,26 +321,16 @@ const onEndCall = async ({ callId, currentUserId, reason = null }) => {
 
         const { call, dataResolves, createdCallMessage, shouldTriggerRagWebhook, updatedCall } = result;
 
-        try {
-            if (shouldTriggerRagWebhook) {
-                await onIngestionDataCall({ callId }); // update transcript lên DB
-            }
+        if (dataResolves.shouldClose) {
+            endCallSession(call.conversationId);
+            removeSharingScreen(callId);
+            clearCallTimer(callId);
+            dataResolves.participants.forEach((p) => removePendingOffer(p.userId));
+        }
 
-            if (dataResolves.shouldClose && createdCallMessage) {
-                const messageCreated = await MESSAGE_REPOSITORY.findMessageAfterSend(createdCallMessage._id);
-                dataResolves.participants.forEach((p) => {
-                    emitNewMessages(p.userId, messageCreated);
-                });
-            }
-
-            if (dataResolves.shouldClose) {
-                endCallSession(call.conversationId);
-                removeSharingScreen(callId);
-                clearCallTimer(callId);
-                dataResolves.participants.forEach((p) => removePendingOffer(p.userId));
-            }
-
-            dataResolves.participants.forEach((p) => {
+        // Phát tín hiệu kết thúc cuộc gọi ngay lập tức để phía còn lại không bị treo
+        dataResolves.participants.forEach((p) => {
+            try {
                 emitCallEnd(p.userId, {
                     callId,
                     userIdWhoLeft: currentUserId,
@@ -348,9 +338,28 @@ const onEndCall = async ({ callId, currentUserId, reason = null }) => {
                     updatedCall,
                     reason: dataResolves.shouldClose ? dataResolves.socketReason : null,
                 });
-            });
-        } catch (sideEffectErr) {
-            console.error('onEndCall side-effects failed:', sideEffectErr);
+            } catch (emitErr) {
+                console.error('emitCallEnd failed for participant:', p.userId, emitErr);
+            }
+        });
+
+        try {
+            if (dataResolves.shouldClose && createdCallMessage) {
+                const messageCreated = await MESSAGE_REPOSITORY.findMessageAfterSend(createdCallMessage._id);
+                dataResolves.participants.forEach((p) => {
+                    emitNewMessages(p.userId, messageCreated);
+                });
+            }
+        } catch (msgErr) {
+            console.error('onEndCall emitNewMessages failed:', msgErr);
+        }
+
+        try {
+            if (shouldTriggerRagWebhook) {
+                await onIngestionDataCall({ callId }); // update transcript lên DB
+            }
+        } catch (ragErr) {
+            console.error('onEndCall onIngestionDataCall failed:', ragErr);
         }
 
         return updatedCall;
@@ -398,7 +407,7 @@ const onAcceptCall = async ({ callId, currentUserId }) => {
         );
 
         if (updateResult.matchedCount === 0) {
-            throw new Error("Cuộc gọi đã kết thúc hoặc không còn khả dụng.");
+            throw new Error("Call is end or status is not ringing");
         }
 
         const finalCallData = await CALL_REPOSITORY.findOne({ _id: new ObjectId(callId) });

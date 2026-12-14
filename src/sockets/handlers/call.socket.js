@@ -1,3 +1,6 @@
+import { ObjectId } from "mongodb";
+import { callStatuses } from "../../data/call.data.js";
+import { CALL_REPOSITORY } from "../../repository/call.repository.js";
 import { handleCallOffer } from "./call/offer.handler.js";
 import { handleCallAnswer } from "./call/answer.handler.js";
 import { handleCallIceCandidate } from "./call/ice.handler.js";
@@ -12,5 +15,24 @@ export const registerCallSocket = (io, socket) => {
     socket.on("call:toggle-media", (data) => handleCallToggleMedia(io, socket, data));
     socket.on("call:speed-to-text", (data) => handleSpeedToText(io, socket, data));
     socket.on("call:reconnect", (data) => handleCallReconnect(io, socket, data));
-    socket.on("call:reconnect:answer", (data) => handleCallReconnectAnswer(io, socket, data))
+    socket.on("call:reconnect:answer", (data) => handleCallReconnectAnswer(io, socket, data));
+
+    socket.on("call:check-status", async ({ callId }) => {
+        try {
+            if (!callId || !ObjectId.isValid(callId)) return;
+            const call = await CALL_REPOSITORY.findOne({ _id: new ObjectId(callId) });
+            const isActive = call && (call.status === callStatuses.RINGING || call.status === callStatuses.ACTIVE);
+            if (!isActive) {
+                socket.emit("call:end", {
+                    callId,
+                    userIdWhoLeft: null,
+                    shouldCloseUI: true,
+                    updatedCall: call || null,
+                    reason: call?.status || "ended",
+                });
+            }
+        } catch (error) {
+            console.error("call:check-status error:", error);
+        }
+    });
 };
