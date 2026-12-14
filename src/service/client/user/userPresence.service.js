@@ -23,6 +23,8 @@ export const onHandleUserConnected = async ({ userId, sessionId, socket }) => {
   if (disconnectTimers.has(userId)) { // Chống việc reload lại thì nó ảnh hưởng đến list online now
     clearTimeout(disconnectTimers.get(userId));
     disconnectTimers.delete(userId);
+    const onlineContacts = await CONTACT_SERVICE.onGetContactOfUserOnline(userId);
+    emitOnlineUsers(userId, onlineContacts);
     return;
   }
 

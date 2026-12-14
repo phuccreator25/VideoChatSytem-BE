@@ -43,6 +43,8 @@ const onGetUrlByKey = (s3Key = "") => {
   return `https://${env.S3_BUCKET}.s3.${env.S3_REGION}.amazonaws.com/${encodedKey}`;
 };
 
+const DEFAULT_CACHE_CONTROL = "public, max-age=31536000, immutable";
+
 const onGeneratePresignURL = async ({ folder = "", userId = "", tempAttachmentId = "", filename = "", mimeType = "", uploadSessionId = null } = {}) => {
   const s3Key = buildS3Key({ folder, userId, tempAttachmentId, filename, uploadSessionId });
 
@@ -50,6 +52,7 @@ const onGeneratePresignURL = async ({ folder = "", userId = "", tempAttachmentId
     Bucket: BUCKET_NAME,
     Key: s3Key,
     ContentType: mimeType,
+    CacheControl: DEFAULT_CACHE_CONTROL,
   });
 
   const url = await getSignedUrl(s3Client, command, {
@@ -66,6 +69,7 @@ const onGenerateMultiPartUploadURL = async ({ folder = "", userId = "", tempAtta
     Bucket: BUCKET_NAME,
     Key: s3Key,
     ContentType: mimeType,
+    CacheControl: DEFAULT_CACHE_CONTROL,
   });
 
   const res = await s3Client.send(command);
