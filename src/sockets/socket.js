@@ -16,13 +16,12 @@ const io = new Server(server, {
     origin: [
       'http://localhost:5173',
       'http://127.0.0.1:5173',
-      'http://localhost:30080',
-      'http://127.0.0.1:30080',
-      'https://videochatsystem-fe.vercel.app'
+      'https://visionnary.site',
+      'http://chat-app.test',
     ],
     credentials: true,
   },
-  transports: ["websocket"],
+  transports: ["polling", "websocket"],
 });
 
 io.engine.on("connection_error", (err) => {
