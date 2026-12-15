@@ -10,17 +10,17 @@ import { CHUNK_SIZE } from "../../data/upload.data.js";
 import { CONVERSATION_REPOSITORY } from "../../repository/conversation.repository.js";
 
 const FOLDER_BY_TYPE = {
-  message: "messageFiles",
-  avatar: "avatars",
-  reports: "tempReports",
-  background: "backgrounds",
+  message: "media/messageFiles",
+  avatar: "media/avatars",
+  reports: "media/tempReports",
+  background: "media/backgrounds",
 };
 
 const resolveUploadFolder = (type, conversationId = null) => {
   if (type === "background") {
     return conversationId
-      ? `backgrounds/conversation/${conversationId}`
-      : "backgrounds/admin";
+      ? `media/backgrounds/conversation/${conversationId}`
+      : "media/backgrounds/admin";
   }
 
   return FOLDER_BY_TYPE[type];

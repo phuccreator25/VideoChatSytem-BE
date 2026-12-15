@@ -40,7 +40,8 @@ const env = {
   S3_REGION: process.env.S3_REGION,
   S3_BUCKET: process.env.S3_BUCKET_NAME,
 
-  METERED_API_KEY: process.env.METERED_API_KEY
+  METERED_API_KEY: process.env.METERED_API_KEY,
+  CLOUDFRONT_DOMAIN: process.env.CLOUDFRONT_DOMAIN
 }
 
 export default env

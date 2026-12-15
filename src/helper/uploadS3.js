@@ -21,7 +21,7 @@ const buildS3Key = ({
   filename = "",
   uploadSessionId = null,
 } = {}) => {
-  if (folder.startsWith("backgrounds")) {
+  if (folder.startsWith("backgrounds") || folder.startsWith("media/backgrounds")) {
     const prefix = tempAttachmentId || Date.now();
     return `${folder}/${prefix}_${filename}`;
   }
@@ -40,7 +40,7 @@ const buildS3Key = ({
 const onGetUrlByKey = (s3Key = "") => {
   if (!s3Key) return null;
   const encodedKey = s3Key.split("/").map(encodeURIComponent).join("/");
-  return `https://${env.S3_BUCKET}.s3.${env.S3_REGION}.amazonaws.com/${encodedKey}`;
+  return `https://${env.CLOUDFRONT_DOMAIN}/${encodedKey}`;
 };
 
 const DEFAULT_CACHE_CONTROL = "public, max-age=31536000, immutable";
@@ -99,12 +99,12 @@ const onGetURL = (type, userId = "", tempAttachmentId = "", filename = "", uploa
 
   const folder =
     type === "avatar"
-      ? "avatars"
+      ? "media/avatars"
       : type === "background"
-        ? (conversationId ? `backgrounds/conversation/${conversationId}` : "backgrounds/admin")
+        ? (conversationId ? `media/backgrounds/conversation/${conversationId}` : "media/backgrounds/admin")
         : uploadSessionId
-          ? "reports"
-          : "messageFiles";
+          ? "media/reports"
+          : "media/messageFiles";
 
   const s3Key = buildS3Key({ folder, userId, tempAttachmentId, filename, uploadSessionId });
   const baseUrl = onGetUrlByKey(s3Key);
@@ -139,7 +139,7 @@ const onMoveFile = async ({ tempKeys = [], ticketId = '' }) => {
   const permanentKeys = await Promise.all(
     tempKeys.map(async (tempKey) => {
       const originalFileName = decodeURIComponent(tempKey.split('/').pop());
-      const permanentKey = `reports/${ticketId}/${originalFileName}`;
+      const permanentKey = `media/reports/${ticketId}/${originalFileName}`;
 
       await s3Client.send(
         new CopyObjectCommand({
@@ -172,10 +172,22 @@ const onMoveFile = async ({ tempKeys = [], ticketId = '' }) => {
 const onDeleteFile = async ({ ticketId = '', evidenceAttachments = [] }) => {
   if (!ticketId || !evidenceAttachments?.length) return [];
 
-  const keysToDelete = evidenceAttachments.map((tempKey) => {
-    const originalFileName = decodeURIComponent(tempKey.split('/').pop());
-    return { Key: `reports/${ticketId}/${originalFileName}` };
+  const keysToDelete = evidenceAttachments.flatMap((tempKey) => {
+    const extractedKey = extractS3KeyFromUrl(tempKey);
+    if (
+      extractedKey &&
+      (extractedKey.startsWith(`media/reports/${ticketId}/`) ||
+        extractedKey.startsWith(`reports/${ticketId}/`))
+    ) {
+      return [{ Key: extractedKey }];
+    }
+
+    const originalFileName = decodeURIComponent(String(tempKey).split('/').pop() || '');
+    if (!originalFileName) return [];
+    return [{ Key: `media/reports/${ticketId}/${originalFileName}` }];
   });
+
+  if (keysToDelete.length === 0) return [];
 
   await s3Client.send(
     new DeleteObjectsCommand({
@@ -195,8 +207,11 @@ const extractS3KeyFromUrl = (fileUrl = "") => {
   if (!fileUrl || typeof fileUrl !== "string") return null;
   try {
     const parsed = new URL(fileUrl);
-    const expectedHost = `${env.S3_BUCKET}.s3.${env.S3_REGION}.amazonaws.com`;
-    if (parsed.hostname !== expectedHost) return null;
+    const allowedHosts = new Set([
+      `${env.S3_BUCKET}.s3.${env.S3_REGION}.amazonaws.com`,
+      ...(env.CLOUDFRONT_DOMAIN ? [env.CLOUDFRONT_DOMAIN.replace(/^https?:\/\//, "").replace(/\/+$/, "")] : []),
+    ]);
+    if (!allowedHosts.has(parsed.hostname)) return null;
     const rawKey = parsed.pathname.replace(/^\/+/, "");
     return rawKey
       .split("/")
@@ -210,9 +225,15 @@ const extractS3KeyFromUrl = (fileUrl = "") => {
 const onDeleteByUrls = async (urls = [], allowedPrefix = "") => {
   if (!Array.isArray(urls) || urls.length === 0) return [];
 
+  const prefixes = Array.isArray(allowedPrefix)
+    ? allowedPrefix.filter(Boolean)
+    : allowedPrefix
+      ? [allowedPrefix]
+      : [];
+
   const keysToDelete = urls
     .map((url) => extractS3KeyFromUrl(url))
-    .filter((key) => Boolean(key) && (!allowedPrefix || key.startsWith(allowedPrefix)))
+    .filter((key) => Boolean(key) && (prefixes.length === 0 || prefixes.some((prefix) => key.startsWith(prefix))))
     .map((Key) => ({ Key }));
 
   if (keysToDelete.length === 0) return [];

@@ -98,14 +98,14 @@ const onRemoveContact = async ({ ownerId, friendId }) => {
 
     emitPresenceChanged(friendId, {
       userId: ownerId,
-      isOnline: isUserOnline(ownerId) ? true : false,
-      lastSeenAt: isUserOnline(ownerId) ? null : new Date(),
+      isOnline: false,
+      lastSeenAt: null,
     });
 
     emitPresenceChanged(ownerId, {
       userId: friendId,
-      isOnline: isUserOnline(friendId) ? true : false,
-      lastSeenAt: isUserOnline(friendId) ? null : new Date(),
+      isOnline: false,
+      lastSeenAt: null,
     });
 
     return true;

@@ -3,6 +3,7 @@ import { invitationStatus } from "../../data/invitation.data.js";
 import { CONTACTS_REPOSITORY } from "../../repository/contacts.repository.js";
 import { INVITATION_REPOSITORY } from "../../repository/invitation.repository.js";
 import { BLOCK_REPOSITORY } from "../../repository/block.repository.js";
+import { USER_REPOSITORY } from "../../repository/user.repository.js";
 import { emitPresenceChanged } from "../../sockets/emitters/auth.emitter.js";
 import {
   emitInvitationAccept,
@@ -179,16 +180,28 @@ const onAccept = async (payload, curretnUserId) => {
       status: invitationStatus.ACCEPTED,
     });
 
+    const [senderUser, receiverUser] = await Promise.all([
+      USER_REPOSITORY.findById(data.senderId),
+      USER_REPOSITORY.findById(data.receiverId),
+    ]);
+
+    const isSenderOnline = Boolean(isUserOnline(data.senderId));
+    const isReceiverOnline = Boolean(isUserOnline(data.receiverId));
+
     emitPresenceChanged(data.receiverId, {
       userId: data.senderId,
-      isOnline: isUserOnline(data.senderId) ? true : false,
-      lastSeenAt: isUserOnline(data.senderId) ? null : new Date(),
+      name: senderUser?.fullname || "",
+      avatar: senderUser?.avatar || "",
+      isOnline: isSenderOnline,
+      lastSeenAt: isSenderOnline ? null : new Date(),
     })
 
     emitPresenceChanged(data.senderId, {
       userId: data.receiverId,
-      isOnline: isUserOnline(data.receiverId) ? true : false,
-      lastSeenAt: isUserOnline(data.receiverId) ? null : new Date(),
+      name: receiverUser?.fullname || "",
+      avatar: receiverUser?.avatar || "",
+      isOnline: isReceiverOnline,
+      lastSeenAt: isReceiverOnline ? null : new Date(),
     })
 
     return data;

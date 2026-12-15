@@ -218,7 +218,10 @@ const onDeleteUploadedBackground = async ({
 
   await UPLOAD_S3.onDeleteByUrls(
     [isBackgroundExist.url],
-    `backgrounds/conversation/${conversationId}/`
+    [
+      `media/backgrounds/conversation/${conversationId}/`,
+      `backgrounds/conversation/${conversationId}/`,
+    ]
   );
 
   emitBackgroundToParticipants(participants, {

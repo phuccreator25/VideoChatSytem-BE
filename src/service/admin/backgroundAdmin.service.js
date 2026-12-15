@@ -128,7 +128,10 @@ const onDelete = async (id) => {
   }
 
   if (existing.type === backgroundTypes.IMAGE && existing.value) {
-    await UPLOAD_S3.onDeleteByUrls([existing.value], "backgrounds/admin/");
+    await UPLOAD_S3.onDeleteByUrls([existing.value], [
+      "media/backgrounds/admin/",
+      "backgrounds/admin/",
+    ]);
   }
 
   return true;
