@@ -1,10 +1,11 @@
-import { sendMail } from "../../../config/sendMail.js";
+import { randomBytes } from "crypto";
 import { DEVICE_SESSION_REPOSITORY } from "../../../repository/deviceSession.repository.js";
 import { USER_REPOSITORY } from "../../../repository/user.repository.js";
 import { USER_MODEL } from "../../../models/user.model.js";
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
 import env from "../../../config/env.js";
+import { EXP_REFRESH_TOKEN, EXP_TOKEN } from "../../../config/auth.js";
 import { disconnectUserSession } from "../../../sockets/socketStore.js";
 import { emitBanSessionEvent, emitBanUserEvent } from "../../../sockets/emitters/auth.emitter.js";
 import { handleDeviceSession } from "../../../helper/deviceSession.js";
@@ -334,7 +335,24 @@ export const onRefreshToken = async (refreshToken) => {
       revokedAt: null,
     });
 
-    if (!session) throw new Error("Login session does not exist");
+    if (!session) {
+      // Hỗ trợ grace period ngắn (10s) khi nhiều tab gửi trùng refreshToken cũ cùng lúc
+      try {
+        const cachedGrace = await REDIS.redisGet(`refresh_grace:${refreshToken}`);
+        if (cachedGrace) {
+          const parsed = JSON.parse(cachedGrace);
+          return {
+            ...parsed,
+            expiredAt: parsed.expiredAt ? new Date(parsed.expiredAt) : parsed.expiredAt,
+          };
+        }
+      } catch (redisErr) {
+        console.warn("Redis grace lookup error:", redisErr);
+      }
+
+      throw new Error("Login session does not exist");
+    }
+
     if (new Date() > new Date(session.expiredAt)) {
       throw new Error("Login session has expired, please log in again");
     }
@@ -345,20 +363,57 @@ export const onRefreshToken = async (refreshToken) => {
     if (user.isBanned) throw new Error("Your account has been locked, please contact support");
     if (user.role !== role.CLIENT) throw new Error("Account not found. Please try again");
 
-    await DEVICE_SESSION_REPOSITORY.updateOne(
-      { _id: session._id },
-      { revokedAt: new Date(), updatedAt: new Date() }
+    const now = new Date();
+    const expiredAt = new Date();
+    expiredAt.setDate(expiredAt.getDate() + EXP_REFRESH_TOKEN);
+
+    const newRefreshToken = randomBytes(64).toString("hex");
+    const token = jwt.sign(
+      { id: user._id, sessionId: session.sessionId },
+      env.JWT_SECRET,
+      { expiresIn: `${EXP_TOKEN}m` }
     );
-    await REDIS.redisHDel(`user_sessions:${session.userId.toString()}`, session.sessionId);
 
-    const data = {
-      ...user,
-      deviceId: session.deviceId,
-      userAgent: session.userAgent,
-      ipAddress: session.ipAddress,
+    await DEVICE_SESSION_REPOSITORY.updateOne(
+      { sessionId: session.sessionId },
+      {
+        refreshToken: newRefreshToken,
+        expiredAt,
+        lastSeenAt: now,
+        updatedAt: now,
+      }
+    );
+
+    try {
+      await REDIS.redisHSet({
+        key: `user_sessions:${session.userId.toString()}`,
+        field: session.sessionId,
+        value: JSON.stringify({ status: "active" }),
+        ttl: EXP_TOKEN * 60,
+      });
+
+      await REDIS.redisSet({
+        key: `refresh_grace:${refreshToken}`,
+        value: JSON.stringify({
+          token,
+          refreshToken: newRefreshToken,
+          expiredAt,
+          sessionId: session.sessionId,
+          data: user,
+        }),
+        ttl: 10,
+      });
+    } catch (redisErr) {
+      console.warn("Redis refresh update warning:", redisErr);
+    }
+
+    return {
+      token,
+      refreshToken: newRefreshToken,
+      expiredAt,
+      sessionId: session.sessionId,
+      data: user,
     };
-
-    return await handleDeviceSession(data);
   } catch (error) {
     console.log("REFRESH TOKEN ", error);
     throw error;

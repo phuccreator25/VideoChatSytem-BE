@@ -22,9 +22,9 @@ const aj = arcjet({
     }),
     // Create a token bucket rate limit. Other algorithms are supported.
     slidingWindow({
-        mode: "LIVE",
-        max: 100, // 100 request in 60m
-        interval: 60
+      mode: "LIVE",
+      max: 100, // 100 request in 60s
+      interval: 60
     })
   ],
 });

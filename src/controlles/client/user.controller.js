@@ -54,7 +54,7 @@ const onLogin = async (req, res, next) => {
       // secure: isProduction,
       // sameSite: "strict",
       secure: true,
-      sameSite: "none",
+      sameSite: "lax",
     });
 
     res.cookie("refreshToken", dataLogin.refreshToken, {
@@ -62,7 +62,7 @@ const onLogin = async (req, res, next) => {
       // secure: isProduction,
       // sameSite: "strict",
       secure: true,
-      sameSite: "none",
+      sameSite: "lax",
     });
 
     return res.status(200).json({
@@ -246,16 +246,16 @@ const onSearchUser = async (req, res, next) => {
   }
 }
 
-const onGetListSession = async(req, res, next) => {
+const onGetListSession = async (req, res, next) => {
   try {
-      const currentUserId = req.user.id;
-      const currentSessionId = req.user.sessionId;
-      
-      const sessions = await USER_SERVICE.onGetListSession({ currentUserId, currentSessionId });
+    const currentUserId = req.user.id;
+    const currentSessionId = req.user.sessionId;
 
-      return res.status(200).json({
-        data: sessions
-      });
+    const sessions = await USER_SERVICE.onGetListSession({ currentUserId, currentSessionId });
+
+    return res.status(200).json({
+      data: sessions
+    });
   } catch (error) {
     next(error);
   }
