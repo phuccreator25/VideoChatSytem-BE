@@ -163,6 +163,7 @@ export const onLogin = async (payload) => {
       fullname: user.fullname,
       username: user.username,
       email: user.email,
+      role: user.role,
       avatar: user.avatar,
       isActive: user.isActive,
       warningAccount: user.warningAccount,
