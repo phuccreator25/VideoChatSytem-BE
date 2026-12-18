@@ -30,8 +30,21 @@ const onGetTurnCredentials = async () => {
             console.warn("Redis cache read error for TURN credentials:", redisError);
         }
 
-        const response = await axios.get(`${env.METERED_API_KEY}`, { timeout: 5000 });
-        const iceServers = response.data;
+        const response = await axios.post(
+            `https://rtc.live.cloudflare.com/v1/turn/keys/${env.CLOUDFLARE_TURN_KEY_ID}/credentials/generate`,
+            { ttl: 86400 }, // 24 giờ
+            {
+                headers: {
+                    Authorization: `Bearer ${env.CLOUDFLARE_TURN_API_TOKEN}`,
+                    'Content-Type': 'application/json'
+                },
+                timeout: 5000
+            }
+        );
+        const iceServers = response.data?.iceServers;
+
+        console.log('iceServer: ', iceServers);
+
 
         if (iceServers && Array.isArray(iceServers) && iceServers.length > 0) {
             try {
@@ -483,7 +496,7 @@ const onSpeedToTextCall = async ({ callId, transcript, currentUserId }) => {
     }
 };
 
-const onGenerateCallAISummary = async ({ callId }) => {
+const onGenerateCallAISummary = async ({ callId, currentUserId }) => {
     const session = client.startSession();
 
     try {
@@ -494,6 +507,13 @@ const onGenerateCallAISummary = async ({ callId }) => {
         const call = await CALL_REPOSITORY.findOne({ _id: new ObjectId(callId) });
         if (!call) {
             throw new Error("Call not found");
+        }
+
+        if (
+            !currentUserId ||
+            !call.participants?.some((p) => String(p.userId) === String(currentUserId))
+        ) {
+            throw new Error("You are not a participant of this call");
         }
 
         if (!Array.isArray(call.transcript) || call.transcript.length === 0) {
@@ -601,12 +621,7 @@ const onGetPendingVectorCalls = async () => {
         return calls
     } catch (error) {
         console.error("Lỗi trong onGetPendingVectorCalls:", error?.response?.data || error.message);
-
-        return res.status(500).json({
-            success: false,
-            message: "Internal Server Error",
-            error: error.message
-        });
+        throw error;
     }
 };
 

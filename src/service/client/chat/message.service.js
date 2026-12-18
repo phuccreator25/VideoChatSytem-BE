@@ -58,6 +58,10 @@ const validateDataMessage = async ({ conversationId, currentUserId }) => {
   const currentParticipant = participants.find(p => p.userId === currentUserId);
   const receiverParticipant = participants.find(p => p.userId !== currentUserId);
 
+  if (!currentParticipant) {
+    throw new Error("You are not a participant of this conversation");
+  }
+
   if (!receiverParticipant) {
     throw new Error("Receiver not found.");
   }

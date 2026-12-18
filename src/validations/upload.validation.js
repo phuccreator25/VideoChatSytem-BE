@@ -8,13 +8,12 @@ const ALLOWED_AVATAR_MIMES = [
   "image/webp",
   "image/gif",
   "image/bmp",
-  "image/svg+xml",
 ];
-const ALLOWED_AVATAR_EXTS = /\.(jpg|jpeg|png|webp|gif|bmp|svg)$/i;
+const ALLOWED_AVATAR_EXTS = /\.(jpg|jpeg|png|webp|gif|bmp)$/i;
 
 const ALLOWED_MESSAGE_MIMES = [
-  // Images
-  "image/jpeg", "image/png", "image/webp", "image/gif", "image/svg+xml",
+  // Images (SVG excluded to prevent stored XSS)
+  "image/jpeg", "image/png", "image/webp", "image/gif",
   // Videos
   "video/mp4", "video/webm", "video/quicktime",
   // Documents
@@ -58,35 +57,36 @@ export const validateUploadFile = (file, type) => {
     throw new Error(`File "${fileName}" uses a restricted format and cannot be uploaded`);
   }
 
-  if (fileSize > 0) {
-    const maxAllowedSize =
-      type === "background"
-        ? MAX_BACKGROUND_FILE_SIZE
-        : type === "avatar"
-        ? MAX_AVATAR_FILE_SIZE
-        : MAX_MESSAGE_FILE_SIZE;
-    if (fileSize > maxAllowedSize) {
-      const limitText =
-        type === "background" ? "7MB" : type === "avatar" ? "5MB" : "1GB";
-      throw new Error(`File size of "${fileName}" exceeds the allowed limit (${limitText})`);
-    }
+  if (!Number.isFinite(fileSize) || fileSize <= 0) {
+    throw new Error(`Invalid file size for "${fileName}"`);
+  }
+
+  const maxAllowedSize =
+    type === "background"
+      ? MAX_BACKGROUND_FILE_SIZE
+      : type === "avatar"
+      ? MAX_AVATAR_FILE_SIZE
+      : MAX_MESSAGE_FILE_SIZE;
+  if (fileSize > maxAllowedSize) {
+    const limitText =
+      type === "background" ? "7MB" : type === "avatar" ? "5MB" : "1GB";
+    throw new Error(`File size of "${fileName}" exceeds the allowed limit (${limitText})`);
   }
 
   if (type === "avatar" || type === "background") {
     if (!ALLOWED_AVATAR_EXTS.test(fileName) || (mimeType && !ALLOWED_AVATAR_MIMES.includes(mimeType))) {
       const label = type === "background" ? "Background" : "Avatar";
-      throw new Error(`${label} must be an image format (JPG, PNG, WEBP, GIF, SVG)`);
+      throw new Error(`${label} must be an image format (JPG, PNG, WEBP, GIF, BMP)`);
     }
   }
 
   if (type === "message" && mimeType) {
+    const isSafeImage = mimeType.startsWith("image/") && mimeType !== "image/svg+xml";
     const isAllowed =
       ALLOWED_MESSAGE_MIMES.includes(mimeType) ||
-      mimeType.startsWith("image/") ||
+      isSafeImage ||
       mimeType.startsWith("video/") ||
-      mimeType.startsWith("audio/") ||
-      mimeType.startsWith("application/") ||
-      mimeType.startsWith("text/");
+      mimeType.startsWith("audio/");
 
     if (!isAllowed) {
       throw new Error(`File format "${fileName}" (${mimeType}) is not supported`);

@@ -443,11 +443,19 @@ const updateOne = async (filter = {}, updateData = {}, session = null) => {
 const searchMessages = async ({ conversationId, keyword, currentUserId, session = null }) => {
   const options = session ? { session } : undefined;
 
-  const participant = await CONVERSATION_PARTICIPANT_REPOSITORY.findOne({ conversationId, userId: currentUserId });
+  const participant = await CONVERSATION_PARTICIPANT_REPOSITORY.findOne({
+    conversationId,
+    userId: currentUserId,
+    leftAt: null,
+  });
+
+  if (!participant) return [];
+
+  const escapedKeyword = String(keyword || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
   const match = {
     conversationId,
-    content: { $regex: keyword, $options: "i" },
+    content: { $regex: escapedKeyword, $options: "i" },
     isRevoked: false,
   };
 
@@ -697,10 +705,11 @@ const searchMessagesGlobal = async (currentUserId, keyword, limit = 10) => {
   }
 };
 
-const updateAttachmentStatusByTempId = async ({ messageId, tempAttachmentId, status, fileUrl }) => {
+const updateAttachmentStatusByTempId = async ({ messageId, tempAttachmentId, status, fileUrl, senderId }) => {
   try {
     const filter = { "attachments.tempAttachmentId": tempAttachmentId };
     if (messageId) filter._id = new ObjectId(messageId);
+    if (senderId) filter.senderId = String(senderId);
 
     const updatedMessage = await GET_DB().collection(COLLECTION_NAME).findOneAndUpdate(
       filter,

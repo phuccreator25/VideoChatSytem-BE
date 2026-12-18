@@ -4,6 +4,7 @@ import { DEVICE_SESSION_REPOSITORY } from "../../../repository/deviceSession.rep
 import { emitBanSessionEvent} from "../../../sockets/emitters/auth.emitter.js";
 import bcrypt from "bcrypt";
 import { UPLOAD_S3 } from "../../../helper/uploadS3.js";
+import { REDIS } from "../../../cache/redis.js";
 
 export const onGetUserById = async (payload) => {
   try {
@@ -91,6 +92,11 @@ export const onUpdateUser = async ({ _id, sessionId, payload }) => {
             revokedAt: now,
             updatedAt: now,
           }
+        );
+
+        await REDIS.redisHDelMany(
+          `user_sessions:${_id.toString()}`,
+          otherSessions.map((s) => s.sessionId),
         );
 
         otherSessions.forEach((s) => {

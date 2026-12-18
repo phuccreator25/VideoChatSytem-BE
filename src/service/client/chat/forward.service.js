@@ -8,6 +8,7 @@ import { MESSAGE_REPOSITORY } from "../../../repository/message.repository.js";
 import { emitNewMessages } from "../../../sockets/emitters/messages.emitter.js";
 import { shareMessageQueue, linkPreviewQueue } from "../../../queues/uploadFileQueue.js";
 import { BLOCK_REPOSITORY } from "../../../repository/block.repository.js";
+import { verifyActiveParticipant } from "../../../helper/conversationAuth.js";
 
 export const onForwardMessageSingle = async ({ messageId, targetUserId, senderId, conversationId }) => {
   const session = client.startSession();
@@ -23,6 +24,11 @@ export const onForwardMessageSingle = async ({ messageId, targetUserId, senderId
     }, session);
 
     if (!message) throw new Error("Message not found");
+
+    await verifyActiveParticipant(message.conversationId, senderId);
+    if (conversationId) {
+      await verifyActiveParticipant(conversationId, senderId);
+    }
 
     let finalConversationId = conversationId;
 
@@ -126,7 +132,7 @@ export const onForwardMessageSingle = async ({ messageId, targetUserId, senderId
       match &&
       match.length === 1 &&
       messageCreated.type === "text" &&
-      !messageCreated.attachments &&
+      (!messageCreated.attachments || messageCreated.attachments.length === 0) &&
       !messageCreated.gifUrl
     ) {
       const url = match[0];
@@ -164,6 +170,20 @@ export const onForwardMessage = async ({ selectedIds, messageId, senderId }) => 
   try {
     if (!selectedIds || !messageId || !senderId) return;
 
+    if (!ObjectId.isValid(String(messageId))) {
+      throw new Error("Invalid messageId");
+    }
+
+    const sourceMessage = await MESSAGE_REPOSITORY.findOne({
+      _id: new ObjectId(messageId),
+      deletedBy: { $nin: [senderId] },
+      isRevoked: false,
+    });
+    if (!sourceMessage) {
+      throw new Error("Message not found");
+    }
+    await verifyActiveParticipant(sourceMessage.conversationId, senderId);
+
     const messageQueues = await Promise.all(
       selectedIds.map(async (selectedId) => {
 
@@ -174,6 +194,8 @@ export const onForwardMessage = async ({ selectedIds, messageId, senderId }) => 
           targetUserId = selectedId.replace("contact-", "");
         } else {
           conversationId = selectedId;
+
+          await verifyActiveParticipant(conversationId, senderId);
 
           const otherParticipant = await CONVERSATION_PARTICIPANT_REPOSITORY.findOne({
             conversationId,

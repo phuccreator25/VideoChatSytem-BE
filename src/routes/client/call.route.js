@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { CALL_CONTROLLER } from "../../controlles/client/call.controller.js";
 import { authMiddleware } from "../../middleware/authMiddleware.js";
+import { internalAuthMiddleware } from "../../middleware/internalAuthMiddleware.js";
 
 const callRouter = Router()
 
@@ -12,10 +13,11 @@ callRouter.post('/calls/accept-call', authMiddleware, CALL_CONTROLLER.onAcceptCa
 
 callRouter.post('/calls/generate-summary', authMiddleware, CALL_CONTROLLER.onGenerateCallAISummary)
 
-callRouter.post('/calls/:callId/vector-status', CALL_CONTROLLER.updateVectorStatus)
+callRouter.post('/calls/query-chat', authMiddleware, CALL_CONTROLLER.onQueryChat)
 
-callRouter.get('/calls/pending-vector', CALL_CONTROLLER.onGetPendingVectorCalls)
+callRouter.post('/calls/:callId/vector-status', internalAuthMiddleware, CALL_CONTROLLER.updateVectorStatus)
 
-callRouter.post('/calls/query-chat', CALL_CONTROLLER.onQueryChat)
+callRouter.get('/calls/pending-vector', internalAuthMiddleware, CALL_CONTROLLER.onGetPendingVectorCalls)
+
 
 export default callRouter

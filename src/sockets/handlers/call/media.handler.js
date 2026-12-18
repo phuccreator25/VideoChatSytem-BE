@@ -5,9 +5,19 @@ import { getSharingScreen, setSharingScreen, removeSharingScreen } from "../../s
 
 export const handleCallToggleMedia = async (io, socket, data) => {
     try {
-        const { callId, currentUserId, mediaType, enabled } = data;
+        const { callId, mediaType, enabled } = data;
+        const currentUserId = socket.userId;
 
-        if (!callId || !currentUserId || !mediaType || typeof enabled !== "boolean") return;
+        if (!callId || !ObjectId.isValid(String(callId)) || !currentUserId || !mediaType || typeof enabled !== "boolean") return;
+
+        const call = await CALL_REPOSITORY.findOne({
+            _id: new ObjectId(callId)
+        });
+
+        if (!call) return;
+
+        const isParticipant = call.participants?.some((p) => String(p.userId) === String(currentUserId));
+        if (!isParticipant) return;
 
         // Xử lý kiểm tra khóa duy nhất khi chia sẻ màn hình
         if (mediaType === "screen" && enabled) {
@@ -26,14 +36,11 @@ export const handleCallToggleMedia = async (io, socket, data) => {
                 { $set: { hasScreenShare: true, updatedAt: new Date() } }
             ).catch((err) => console.error("Update hasScreenShare failed:", err));
         } else if (mediaType === "screen" && !enabled) {
-            removeSharingScreen(callId);
+            const activeSharerId = getSharingScreen(callId);
+            if (!activeSharerId || String(activeSharerId) === String(currentUserId)) {
+                removeSharingScreen(callId);
+            }
         }
-
-        const call = await CALL_REPOSITORY.findOne({
-            _id: new ObjectId(callId)
-        });
-
-        if (!call) return;
 
         const otherUserId = call.participants.find((p) => String(p.userId) !== String(currentUserId));
         if (!otherUserId) return;

@@ -65,7 +65,7 @@ const onUpdateAdmin = async ({ _id, payload, adminId }) => {
         throw new Error('You cannot update role of user to supper admin.');
     }
 
-    if (checkUser.role === role.SUPPER_ADMIN && updateData.role !== role.SUPPER_ADMIN) { // Tránh việc thiếu account supper admin
+    if (checkUser.role === role.SUPPER_ADMIN && updateData.role !== undefined && updateData.role !== role.SUPPER_ADMIN) { // Tránh việc thiếu account supper admin
         const countSupperAdmin = await USER_REPOSITORY.countData({ filters: { role: role.SUPPER_ADMIN } });
         if (countSupperAdmin <= 2) {
             throw (new Error('You cannot update role of supper admin. System need at least 2 supper admin'));
@@ -107,6 +107,8 @@ const onUpdateAdmin = async ({ _id, payload, adminId }) => {
 
         await USER_REPOSITORY.updateById(_id, { $set: updateData }, { session });
 
+        await session.commitTransaction();
+
         const isRoleChanged = Boolean(updateData.role && updateData.role !== checkUser.role);
 
         if (isPasswordChanged || isRoleChanged) {
@@ -118,8 +120,6 @@ const onUpdateAdmin = async ({ _id, payload, adminId }) => {
                     : "Your account permissions have been updated. Please log in again."
             });
         }
-
-        await session.commitTransaction();
     } catch (error) {
         if (session.inTransaction()) {
             await session.abortTransaction();

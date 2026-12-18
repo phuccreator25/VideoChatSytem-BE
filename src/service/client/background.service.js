@@ -81,7 +81,9 @@ const onUpdateBackground = async ({ conversationId, currentUserId, payload }) =>
     );
 
     if (!matched) {
-      throw createHttpError("Uploaded background not found in this conversation", 404);
+      const error = new Error("Uploaded background not found in this conversation");
+      error.statusCode = 404;
+      throw error;
     }
 
     nextBackground = {

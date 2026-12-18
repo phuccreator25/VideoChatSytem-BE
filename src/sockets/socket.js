@@ -22,6 +22,8 @@ const io = new Server(server, {
     credentials: true,
   },
   transports: ["polling", "websocket"],
+  pingInterval: 10000,
+  pingTimeout: 10000,
 });
 
 io.engine.on("connection_error", (err) => {

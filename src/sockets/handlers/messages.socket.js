@@ -55,6 +55,8 @@ export const registerTypingMessageSocket = (io, socket) => {
         conversationId, currentUserId
       )
 
+      if (!targetUserId) return;
+
       const targetUserIdString = targetUserId.toString();
 
       emitToUser(targetUserIdString, "messages:typing:success", {

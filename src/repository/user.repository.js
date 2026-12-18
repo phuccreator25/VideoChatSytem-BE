@@ -291,14 +291,6 @@ const findDataUser = async ({
     const searchRegex = new RegExp(keyword, 'i');
     const emailRegex = new RegExp(`^[^@]*${keyword}`, 'i');
 
-    const matchedUsers = await GET_DB()
-      .collection(USER_MODEL.COLECTION_USER_NAME)
-      .find(
-        { $or: [{ fullname: searchRegex }, { username: searchRegex }, { email: emailRegex }] },
-        { projection: { _id: 1 } }
-      )
-      .toArray();
-
     finalQuery.$or = [
       { fullname: searchRegex },
       { username: searchRegex },

@@ -167,7 +167,8 @@ export const onRevokeMessage = async ({
     emitRevokeMessage(currentUserId, messageRevoked);
     emitRevokeMessage(otherUserId, messageRevoked);
 
-    const normalizedAttachmentId = message.attachments.length > 0 ? message.attachments[0].id : null
+    const normalizedAttachmentId =
+      message.attachments?.length > 0 ? message.attachments[0].attachmentId ?? null : null;
 
     const dataDeleted = {
       conversationId,
@@ -175,9 +176,9 @@ export const onRevokeMessage = async ({
       attachmentId: normalizedAttachmentId,
     };
 
-    const emitTasks = [emitDeletePinMessages(currentUserId, dataDeleted)];
+    emitDeletePinMessages(currentUserId, dataDeleted);
     if (otherUserId) {
-      emitTasks.push(emitDeletePinMessages(otherUserId, dataDeleted));
+      emitDeletePinMessages(otherUserId, dataDeleted);
     }
 
     return messageRevoked;

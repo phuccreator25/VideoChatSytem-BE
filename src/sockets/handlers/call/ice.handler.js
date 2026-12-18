@@ -4,7 +4,8 @@ import { addCallParticipants, getCallOtherParticipants } from "../../socketStore
 
 export const handleCallIceCandidate = async (io, socket, data) => {
     try {
-        const { currentUserId, conversationId, candidate } = data;
+        const { conversationId, candidate } = data;
+        const currentUserId = socket.userId;
 
         if (!currentUserId || !conversationId || !candidate) {
             socket.emit("call:ice-candidate:error", {

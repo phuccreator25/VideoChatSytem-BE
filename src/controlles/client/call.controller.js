@@ -57,13 +57,17 @@ const onGenerateCallAISummary = async (req, res, next) => {
     }
 }
 
-const updateVectorStatus = async (req, res) => {
-    const { callId } = req.params;
-    const { status } = req.body;
+const updateVectorStatus = async (req, res, next) => {
+    try {
+        const { callId } = req.params;
+        const { status } = req.body;
 
-    await CALL_SERVICE.onUpdateVectorStatus({ callId, status })
+        await CALL_SERVICE.onUpdateVectorStatus({ callId, status })
 
-    return res.json({ success: true, message: `Updated vector status to ${status}` });
+        return res.json({ success: true, message: `Updated vector status to ${status}` });
+    } catch (error) {
+        next(error);
+    }
 };
 
 const onGetPendingVectorCalls = async (req, res, next) => {
@@ -80,7 +84,8 @@ const onGetPendingVectorCalls = async (req, res, next) => {
 
 const onQueryChat = async (req, res, next) => {
     try {
-        const { question, userId } = req.body;
+        const { question } = req.body;
+        const userId = req.user.id;
 
         const result = await CALL_SERVICE.onQueryChat({ question, userId });
 

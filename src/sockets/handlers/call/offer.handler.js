@@ -8,7 +8,8 @@ import { addCallParticipants, isUserOnline, removePendingOffer, setPendingOffer,
 
 export const handleCallOffer = async (io, socket, data) => {
     try {
-        const { conversationId, callerId, calleeId, offer, type } = data;
+        const { conversationId, calleeId, offer, type } = data;
+        const callerId = socket.userId;
 
         if (!callerId || !calleeId || !offer || !conversationId || !type) {
             socket.emit("call:offer:error", {
@@ -19,7 +20,7 @@ export const handleCallOffer = async (io, socket, data) => {
             return;
         }
 
-        const result = await CALL_SERVICE.onMakeCall({ data });
+        const result = await CALL_SERVICE.onMakeCall({ data: { ...data, callerId } });
 
         addCallParticipants(conversationId, [callerId, calleeId]); // thêm user vào room call
 

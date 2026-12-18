@@ -8,6 +8,7 @@ import { validateUploadFile, validateFileCount } from "../../validations/upload.
 import { isUserOnline } from "../../sockets/socketStore.js";
 import { CHUNK_SIZE } from "../../data/upload.data.js";
 import { CONVERSATION_REPOSITORY } from "../../repository/conversation.repository.js";
+import { verifyActiveParticipant } from "../../helper/conversationAuth.js";
 
 const FOLDER_BY_TYPE = {
   message: "media/messageFiles",
@@ -26,9 +27,16 @@ const resolveUploadFolder = (type, conversationId = null) => {
   return FOLDER_BY_TYPE[type];
 };
 
-const onPresignURL = async ({ files, type = "message", userId = null, conversationId = null }) => {
+const onPresignURL = async ({ files, type = "message", userId = null, conversationId = null, isAdmin = false }) => {
   if (!FOLDER_BY_TYPE[type]) {
     throw new Error("Invalid upload type");
+  }
+
+  if (type === "background" && !isAdmin) {
+    if (!conversationId) {
+      throw new Error("conversationId is required for background upload");
+    }
+    await verifyActiveParticipant(conversationId, userId);
   }
 
   const targetFolder = resolveUploadFolder(type, conversationId);
@@ -130,8 +138,12 @@ const onUpdateStatus = async ({
   tempMessageId,
   successAttachmentIds = [],
   failedAttachmentIds = [],
+  currentUserId = null,
 }) => {
   try {
+    if (!messageId || !ObjectId.isValid(String(messageId))) {
+      throw new Error("Invalid messageId.");
+    }
 
     const currentMsg = await MESSAGE_REPOSITORY.findOne({
       _id: new ObjectId(messageId),
@@ -139,6 +151,10 @@ const onUpdateStatus = async ({
 
     if (!currentMsg) {
       throw new Error("Message not found.");
+    }
+
+    if (currentUserId && String(currentMsg.senderId) !== String(currentUserId)) {
+      throw new Error("You are not authorized to update this message.");
     }
 
     const currentMsgAttachments = currentMsg.attachments || [];
@@ -239,8 +255,14 @@ const onUpdateStatus = async ({
   }
 };
 
-const onCompleteMultipart = async ({ uploadId, s3Key, parts }) => {
+const onCompleteMultipart = async ({ uploadId, s3Key, parts, currentUserId = null }) => {
   try {
+    if (!s3Key || typeof s3Key !== "string" || !s3Key.startsWith("media/")) {
+      throw new Error("Invalid S3 key.");
+    }
+    if (currentUserId && s3Key.includes("/avatars/") && !s3Key.includes(String(currentUserId))) {
+      throw new Error("You are not authorized to complete this upload.");
+    }
     const result = await UPLOAD_S3.onCompleteMultipart({ uploadId, s3Key, parts });
     return result;
   } catch (error) {
@@ -249,7 +271,7 @@ const onCompleteMultipart = async ({ uploadId, s3Key, parts }) => {
   }
 };
 
-const onCancelBeacon = async ({ failedAttachmentIds = [] }) => {
+const onCancelBeacon = async ({ failedAttachmentIds = [], currentUserId = null }) => {
   if (failedAttachmentIds.length > 0) {
     await Promise.all(
       failedAttachmentIds.map((tempAttachmentId) =>
@@ -257,6 +279,7 @@ const onCancelBeacon = async ({ failedAttachmentIds = [] }) => {
           tempAttachmentId,
           status: "failed",
           fileUrl: null,
+          senderId: currentUserId,
         })
       )
     );

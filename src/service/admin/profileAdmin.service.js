@@ -4,6 +4,7 @@ import bcrypt from "bcrypt";
 import { DEVICE_SESSION_REPOSITORY } from "../../repository/deviceSession.repository.js";
 import { client } from "../../config/database.js";
 import { UPLOAD_S3 } from "../../helper/uploadS3.js";
+import { REDIS } from "../../cache/redis.js";
 
 const onGetProfile = async ({ _id }) => {
     try {
@@ -64,9 +65,11 @@ const onUpdateProfile = async ({ _id, data, sessionId }) => {
         session.startTransaction()
         await USER_REPOSITORY.updateById(
             _id,
-            { $set: updatedData }
+            { $set: updatedData },
+            { session }
         );
 
+        let revokedSessionIds = [];
         if (updatedData.password) {
             const otherSessions = await DEVICE_SESSION_REPOSITORY.findMany({
                 userId: _id.toString(),
@@ -85,12 +88,18 @@ const onUpdateProfile = async ({ _id, data, sessionId }) => {
                     {
                         revokedAt: now,
                         updatedAt: now,
-                    }
+                    },
+                    { session }
                 );
+                revokedSessionIds = otherSessions.map((s) => s.sessionId);
             }
         }
 
         await session.commitTransaction();
+
+        if (revokedSessionIds.length > 0) {
+            await REDIS.redisHDelMany(`user_sessions:${_id.toString()}`, revokedSessionIds);
+        }
 
         const newData = await USER_REPOSITORY.findProfileByUser({
             filter: { _id: new ObjectId(_id) }

@@ -70,7 +70,9 @@ export const onRegister = async (payload) => {
     }
 
     const userData = {
-      ...payload,
+      fullname: payload.fullname,
+      username: payload.username,
+      email: payload.email,
       password: hashedPassword,
       verifyToken,
       expiredVerifyTokenAt,
@@ -133,6 +135,7 @@ export const onLogin = async (payload) => {
             }
           },
         );
+        await REDIS.redisDel(`user_block:${user._id.toString()}`);
         user.isBanned = false;
       } else {
         const banError = new Error("This account has been banned");
@@ -519,7 +522,7 @@ export const onBanAllOtherSessions = async ({ currentUserId, currentSessionId })
     );
 
     const otherSessionIds = otherSessions.map((s) => s.sessionId);
-    await REDIS.redisDel(`user_sessions:${currentUserId}`, ...otherSessionIds);
+    await REDIS.redisHDelMany(`user_sessions:${currentUserId}`, otherSessionIds);
 
     otherSessionIds.forEach((sid) => {
       emitBanSessionEvent(currentUserId, sid, {

@@ -19,8 +19,11 @@ export const registerCallSocket = (io, socket) => {
 
     socket.on("call:check-status", async ({ callId }) => {
         try {
-            if (!callId || !ObjectId.isValid(callId)) return;
+            if (!callId || !ObjectId.isValid(callId) || !socket.userId) return;
             const call = await CALL_REPOSITORY.findOne({ _id: new ObjectId(callId) });
+            if (call && !call.participants?.some((p) => String(p.userId) === String(socket.userId))) {
+                return;
+            }
             const isActive = call && (call.status === callStatuses.RINGING || call.status === callStatuses.ACTIVE);
             if (!isActive) {
                 socket.emit("call:end", {

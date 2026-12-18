@@ -5,6 +5,7 @@ import { TICKET_REPOSITORY } from "../../repository/ticket.repository.js";
 import { USER_REPOSITORY } from "../../repository/user.repository.js";
 import { ACCOUNT_REPORT_COOLDOWN_HOURS, reportStatuses } from "../../data/ticket.data.js";
 import { UPLOAD_S3 } from "../../helper/uploadS3.js";
+import { verifyActiveParticipant } from "../../helper/conversationAuth.js";
 
 const extractFilenameFromS3Key = (s3Key = "") => {
   if (!s3Key) return "";
@@ -22,7 +23,9 @@ const createOne = async (payload) => {
 
     if (payload.targetType === 'account') {
 
-      if (!payload.uploadSessionId) throw new Error('Please upload evidence again');
+      if (!payload.uploadSessionId || !ObjectId.isValid(String(payload.uploadSessionId))) {
+        throw new Error('Please upload evidence again');
+      }
 
       const targetUser = await USER_REPOSITORY.findById(payload.targetUserId)
       if (!targetUser) throw new Error('Target user not found')
@@ -88,6 +91,12 @@ const createOne = async (payload) => {
     }
 
     if (payload.targetType === 'message') {
+      if (!ObjectId.isValid(String(payload.conversationId)) || !ObjectId.isValid(String(payload.messageId))) {
+        throw new Error('Invalid conversationId or messageId');
+      }
+
+      await verifyActiveParticipant(payload.conversationId, payload.reporterId);
+
       const [conversation, message, isExistTicket] = await Promise.all([
         CONVERSATION_REPOSITORY.findOne({ _id: new ObjectId(payload.conversationId) }),
         MESSAGE_REPOSITORY.findOne({ _id: new ObjectId(payload.messageId) }),
@@ -122,7 +131,7 @@ const createOne = async (payload) => {
       newTicket = {
         reporterId: payload.reporterId,
         targetType: 'message',
-        targetUserId: payload.targetUserId,
+        targetUserId: message.senderId.toString(),
         conversationId: payload.conversationId,
         messageId: payload.messageId,
         reportedMessageSnapshot: payload.reportedMessageSnapshot,

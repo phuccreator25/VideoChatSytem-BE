@@ -51,11 +51,48 @@ export const onGetShareLinks = async ({ conversationId, limit, skip, currentUser
   }
 };
 
+const isPrivateOrLocalHost = (hostname = "") => {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (
+    host === "localhost" ||
+    host === "::1" ||
+    host === "0.0.0.0" ||
+    host.endsWith(".local") ||
+    host.startsWith("127.") ||
+    host.startsWith("10.") ||
+    host.startsWith("192.168.") ||
+    host.startsWith("169.254.") ||
+    host.startsWith("fc") ||
+    host.startsWith("fd") ||
+    host.startsWith("fe80:")
+  ) {
+    return true;
+  }
+  const match172 = host.match(/^172\.(\d+)\./);
+  if (match172) {
+    const secondOctet = Number(match172[1]);
+    if (secondOctet >= 16 && secondOctet <= 31) return true;
+  }
+  return false;
+};
+
 export const onGetLinkPreview = async ({ url }) => {
   try {
     if (!url) return null;
 
-    const response = await fetch(url, {
+    let parsedUrl;
+    try {
+      parsedUrl = new URL(url);
+    } catch {
+      return null;
+    }
+
+    if (!["http:", "https:"].includes(parsedUrl.protocol) || isPrivateOrLocalHost(parsedUrl.hostname)) {
+      throw new Error("Blocked unsafe URL for link preview");
+    }
+
+    const response = await fetch(parsedUrl.toString(), {
+      signal: AbortSignal.timeout(5000),
       headers: {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/115.0.0.0 Safari/537.36"
       }

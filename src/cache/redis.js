@@ -27,4 +27,9 @@ const redisHDel = async (key, field) => {
   return await redisCache.hdel(key, field);
 };
 
-export const REDIS = { redisSet, redisGet, redisDel, redisHSet, redisHGet, redisHDel }
+const redisHDelMany = async (key, fields = []) => {
+  if (!Array.isArray(fields) || fields.length === 0) return 0;
+  return await redisCache.hdel(key, ...fields);
+};
+
+export const REDIS = { redisSet, redisGet, redisDel, redisHSet, redisHGet, redisHDel, redisHDelMany }

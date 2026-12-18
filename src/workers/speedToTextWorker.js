@@ -15,6 +15,7 @@ export const speedToTextWorker = new Worker(
             });
         } catch (error) {
             console.error('SpeechToText Error in worker:', error);
+            throw error;
         }
     }, {
         connection: redisQueueConnection,

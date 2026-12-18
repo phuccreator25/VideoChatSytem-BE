@@ -10,6 +10,8 @@ const startWorkers = async () => {
     await import("./shareMessageWorker.js");
     await import("./getLinkPeviewWorker.js");
     await import("./sendMessageWorker.js");
+    await import("./sendMailWorker.js");
+    await import("./speedToTextWorker.js");
 
     console.log("BullMQ workers started");
   } catch (error) {

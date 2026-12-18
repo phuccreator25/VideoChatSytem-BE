@@ -16,7 +16,7 @@ export const handleSpeedToText = async (io, socket, data) => {
             timestamp
         };
 
-        speedToTextQueue.add('process-speed-to-text', {
+        await speedToTextQueue.add('process-speed-to-text', {
             callId,
             transcript: transcriptItem,
             currentUserId
@@ -24,6 +24,8 @@ export const handleSpeedToText = async (io, socket, data) => {
 
     } catch (error) {
         console.error('[Speech-to-Text] Unexpected Error:', error);
-        throw error;
+        socket.emit("call:speed-to-text:error", {
+            message: error.message || "Speech-to-text failed",
+        });
     }
 };

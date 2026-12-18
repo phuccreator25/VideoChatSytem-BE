@@ -1,4 +1,5 @@
 import { ObjectId } from "mongodb";
+import { verifyActiveParticipant } from "../../helper/conversationAuth.js";
 import { CONTACTS_REPOSITORY } from "../../repository/contacts.repository.js";
 import { CONVERSATION_REPOSITORY } from "../../repository/conversation.repository.js";
 import { CONVERSATION_PARTICIPANT_REPOSITORY } from "../../repository/conversationParticipant.repository.js";
@@ -186,6 +187,8 @@ export const onPinMessages = async ({
   if (!messageId) throw new Error("Not found message");
   if (!conversationId) throw new Error("Not found conversation");
 
+  await verifyActiveParticipant(conversationId, currentUserId);
+
   const [message, conversation, otherUser] = await Promise.all([
     MESSAGE_REPOSITORY.findOne({
       _id: new ObjectId(messageId),
@@ -298,10 +301,12 @@ export const onPinMessages = async ({
 const onGetPinMessages = async (conversationId, currentUserId = null) => {
   if (!conversationId) throw new Error("Unable to load pinned message");
 
-  const [conversation, pinMessages] = Promise.all([
+  await verifyActiveParticipant(conversationId, currentUserId);
+
+  const [conversation, pinMessages] = await Promise.all([
     CONVERSATION_REPOSITORY.findOne({ _id: new ObjectId(conversationId) }),
     CONVERSATION_REPOSITORY.findManyPinMessages(conversationId, currentUserId)
-  ])
+  ]);
 
   if (!conversation) throw new Error("Not found conversation");
 
@@ -319,6 +324,8 @@ export const onDeletePinMessages = async ({
 }) => {
   if (!conversationId) throw new Error("Not found conversation");
   if (!messageId) throw new Error("Not found message");
+
+  await verifyActiveParticipant(conversationId, currentUserId);
 
   const normalizedAttachmentId =
     attachmentId === "null" || attachmentId === undefined ? null : attachmentId;
@@ -383,6 +390,8 @@ export const onDeletePinMessages = async ({
 const onGetMoreMessages = async ({ conversationId, beforeTimestamp, currentUserId }) => {
   if (!conversationId) throw new Error("Unable to load messages");
 
+  await verifyActiveParticipant(conversationId, currentUserId);
+
   const messages =
     await MESSAGE_REPOSITORY.onGetMoreMessages(
       conversationId,
@@ -395,6 +404,8 @@ const onGetMoreMessages = async ({ conversationId, beforeTimestamp, currentUserI
 
 const onDeleteConversation = async ({ conversationId, currentUserId }) => {
   if (!conversationId) throw new Error("Not found conversation");
+
+  await verifyActiveParticipant(conversationId, currentUserId);
 
   const conversation = await CONVERSATION_REPOSITORY.findOne({
     _id: new ObjectId(conversationId),
